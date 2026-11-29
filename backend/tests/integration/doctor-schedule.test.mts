@@ -12,6 +12,10 @@ const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const PORT = 5475;
 const runId = Date.now();
 
+// A day safely in the future (UTC), so the "valid" requests below never
+// fall into the past. A literal date here broke CI the day after it passed.
+const slotDay = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docforum-sched-pg-'));
 const pg = new EmbeddedPostgres({
   databaseDir: dataDir,
@@ -78,7 +82,7 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
       .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
       .set('Authorization', `Bearer ${doctor.accessToken}`)
       .send({
-        date: '2026-11-28',
+        date: slotDay,
         startHour: 9,
         endHour: 17,
         slotLengthMinutes: 4,
@@ -90,7 +94,7 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
       .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
       .set('Authorization', `Bearer ${doctor.accessToken}`)
       .send({
-        date: '2026-11-28',
+        date: slotDay,
         startHour: 9,
         endHour: 10,
         slotLengthMinutes: 45,
@@ -102,7 +106,7 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
       .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
       .set('Authorization', `Bearer ${doctor.accessToken}`)
       .send({
-        date: '2026-11-28',
+        date: slotDay,
         startHour: 9,
         endHour: 12,
         slotLengthMinutes: 30,
@@ -114,12 +118,12 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
   it('filters open slots by date range and clamps past from (issue #289)', async () => {
     const doctor = await fixtures.makeDoctor(app, prisma, emailedTokens, runId);
 
-    // Generate slots for Nov 28, 2026
+    // Generate slots for slotDay
     await request(app)
       .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
       .set('Authorization', `Bearer ${doctor.accessToken}`)
       .send({
-        date: '2026-11-28',
+        date: slotDay,
         startHour: 9,
         endHour: 11,
         slotLengthMinutes: 30,
@@ -130,12 +134,12 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
     expect(defaultRes.status).toBe(200);
     expect(Array.isArray(defaultRes.body)).toBe(true);
 
-    // Explicit range matching Nov 28
+    // Explicit range matching slotDay
     const rangeRes = await request(app)
       .get(`/availability/doctors/${doctor.profileId}/slots`)
       .query({
-        from: '2026-11-28T00:00:00.000Z',
-        to: '2026-11-28T23:59:59.000Z',
+        from: `${slotDay}T00:00:00.000Z`,
+        to: `${slotDay}T23:59:59.000Z`,
       });
     expect(rangeRes.status).toBe(200);
     expect(rangeRes.body.length).toBe(4);

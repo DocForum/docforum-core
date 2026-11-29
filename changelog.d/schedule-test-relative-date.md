@@ -1,0 +1,1 @@
+Tests: `doctor-schedule.test.mts` generates its "valid" slots ten days ahead instead of on the fixed date 2026-11-28, which became a past date on 2026-11-29 and turned Backend CI red on main and every PR.
