@@ -426,12 +426,16 @@ describe('appointments cancellation (issue #292)', () => {
           data: { timeZone: 'America/New_York' },
         });
 
-        const startTime = new Date('2027-03-14T06:30:00.000Z');
+        // A slot on the next US spring-forward day (second Sunday of March),
+        // computed rather than literal so the booking stays in the future.
+        const startTime = nextUsDstStartSlot();
+        const endTime = new Date(startTime.getTime() + 30 * 60_000);
+        const icsStamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
         const slot = await prisma.availabilitySlot.create({
           data: {
             doctorProfileId: doctorA.profileId,
             startTime,
-            endTime: new Date('2027-03-14T07:00:00.000Z'),
+            endTime,
             status: 'open',
           },
         });
@@ -470,8 +474,8 @@ describe('appointments cancellation (issue #292)', () => {
         expect(feed.headers.etag).toBeDefined();
         expect(feed.headers['last-modified']).toBeDefined();
         expect(feed.text).toContain('SUMMARY:DocForum appointment');
-        expect(feed.text).toContain('DTSTART:20270314T063000Z');
-        expect(feed.text).toContain('DTEND:20270314T070000Z');
+        expect(feed.text).toContain(`DTSTART:${icsStamp(startTime)}`);
+        expect(feed.text).toContain(`DTEND:${icsStamp(endTime)}`);
         expect(feed.text).not.toContain('TZID');
         expect(feed.text).toContain(`URL:http://localhost:5173/appointments/${booking.body.id}`);
         expect(feed.text).not.toContain(patient1.profileId);
@@ -487,7 +491,7 @@ describe('appointments cancellation (issue #292)', () => {
         const cancelledFeed = await request(app).get(feedUrl.pathname);
         expect(cancelledFeed.status).toBe(200);
         expect(cancelledFeed.text).toContain('STATUS:CANCELLED');
-        expect(cancelledFeed.text).toContain('DTSTART:20270314T063000Z');
+        expect(cancelledFeed.text).toContain(`DTSTART:${icsStamp(startTime)}`);
         expect(cancelledFeed.headers.etag).not.toBe(feed.headers.etag);
         expect((await request(app).get(feedUrl.pathname).set('If-None-Match', cancelledFeed.headers.etag)).status).toBe(304);
         expect(
@@ -614,3 +618,13 @@ describe('appointments cancellation (issue #292)', () => {
     });
   });
 });
+
+/** 06:30 UTC on the next US DST start (second Sunday of March) at least a day away. */
+function nextUsDstStartSlot(now = new Date()): Date {
+  for (let year = now.getUTCFullYear(); ; year++) {
+    const firstOfMarch = new Date(Date.UTC(year, 2, 1));
+    const firstSunday = 1 + ((7 - firstOfMarch.getUTCDay()) % 7);
+    const slot = new Date(Date.UTC(year, 2, firstSunday + 7, 6, 30));
+    if (slot.getTime() > now.getTime() + 24 * 3600_000) return slot;
+  }
+}

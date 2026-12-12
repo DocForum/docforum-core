@@ -692,6 +692,11 @@ describe('Idempotency-Key replay protection', () => {
     }
 
     // Generate fresh slots for a specific date (avoids clashing with consumed slots)
+    // Distinct future days: slot generation rejects past dates, so literal
+    // dates here would expire.
+    const futureDay = (offset: number) =>
+      new Date(Date.now() + (60 + offset) * 24 * 3600_000).toISOString().slice(0, 10);
+
     async function generateFreshSlots(targetDoctor: { accessToken: string; profileId: string }, date: string): Promise<string[]> {
       await request(app)
         .post(`/availability/doctors/${targetDoctor.profileId}/slots/generate`)
@@ -831,7 +836,7 @@ describe('Idempotency-Key replay protection', () => {
 
     describe('POST /appointments/:id/reschedule', () => {
       it('replays the stored response to a retry instead of rescheduling twice', async () => {
-        const freshSlots = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, '2027-06-01');
+        const freshSlots = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, futureDay(1));
         const appointmentId = await bookAppointmentForReschedule(freshSlots[0]);
         const newSlotId = freshSlots[1];
 
@@ -857,7 +862,7 @@ describe('Idempotency-Key replay protection', () => {
       });
 
       it('refuses the same key with a different body (different newSlotId) and runs nothing', async () => {
-        const freshSlots = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, '2027-06-02');
+        const freshSlots = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, futureDay(2));
         const appointmentId = await bookAppointmentForReschedule(freshSlots[0]);
         const newSlotA = freshSlots[1];
         const newSlotB = freshSlots[2];
@@ -886,9 +891,9 @@ describe('Idempotency-Key replay protection', () => {
       });
 
       it('gives each user their own attempt under the same key string', async () => {
-        const freshSlotsA = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, '2027-06-03');
+        const freshSlotsA = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, futureDay(3));
         const appointmentA = await bookAppointmentForReschedule(freshSlotsA[0], 0);
-        const freshSlotsB = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, '2027-06-04');
+        const freshSlotsB = await generateFreshSlots({ accessToken: doctor.token, profileId: doctor.profileId }, futureDay(4));
         const appointmentB = await bookAppointmentForReschedule(freshSlotsB[0], 1);
         // Confirm both reschedule targets are still open right before sending
         const slotsRes = await request(app).get(`/availability/doctors/${doctor.profileId}/slots`);

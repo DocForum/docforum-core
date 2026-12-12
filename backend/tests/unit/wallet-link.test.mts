@@ -52,12 +52,18 @@ describe('funding cutoff guard (requirement 4)', () => {
   });
 
   it('assertWalletLinkFundingAllowed passes for both kinds before the cutoff (default grace window)', () => {
-    // This suite runs with the DEFAULT cutoff (2027-01-01) — well after
-    // "now", so legacy links are still inside the grace window here;
-    // the after-cutoff refusal path is integration-tested with an
-    // explicit past cutoff in tests/integration/wallet-link.test.mts.
-    expect(() => assertWalletLinkFundingAllowed({ verificationMethod: 'unverified_legacy' })).not.toThrow();
-    expect(() => assertWalletLinkFundingAllowed({ verificationMethod: 'sep10' })).not.toThrow();
+    // This suite runs with the DEFAULT cutoff (2027-01-01). Pin "now" before
+    // it, or this test expires on that date: legacy links are inside the
+    // grace window here; the after-cutoff refusal path is integration-tested
+    // with an explicit past cutoff in tests/integration/wallet-link.test.mts.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+    try {
+      expect(() => assertWalletLinkFundingAllowed({ verificationMethod: 'unverified_legacy' })).not.toThrow();
+      expect(() => assertWalletLinkFundingAllowed({ verificationMethod: 'sep10' })).not.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
