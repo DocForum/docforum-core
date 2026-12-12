@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
   listOpenSlots,
   generateSlots,
@@ -174,6 +174,17 @@ describe('availability service unit tests', () => {
   });
 
   describe('generateSlots', () => {
+    // generateSlots rejects dates in the past against the real clock, and these
+    // tests use literal dates (2026-12-01), so pin "now" before them or they
+    // expire as the calendar moves on.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-20T12:00:00.000Z'));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it('returns 0 created when all proposed slots are skipped in past', async () => {
       // Pin the clock: "00:00–01:00 today" is only entirely past if the suite
       // does not run in that first hour of the UTC day.

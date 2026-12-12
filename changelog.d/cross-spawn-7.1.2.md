@@ -1,0 +1,1 @@
+Security: `cross-spawn` (via prisma → @prisma/dev → foreground-child) updated from 7.0.6 to 7.1.2 for GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, which had started failing the production audit gate on every PR.
