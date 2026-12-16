@@ -22,7 +22,7 @@ handlers Express cannot name, which appear as `(anonymous)`.
 
 Every route also passes the application middleware, in order:
 
-`requestId`, `(anonymous)`, `corsMiddleware`, `jsonParser`, `cookieParser`, `(anonymous)`, `(anonymous)`, `errorHandler`
+`requestId`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `(anonymous)`, `(anonymous)`, `errorHandler`
 
 
 ## Application routes
@@ -32,6 +32,7 @@ Every route also passes the application middleware, in order:
 | `GET /health/live` | _none_ | — | — | — | — |
 | `GET /health/ready` | _none_ | — | — | — | — |
 | `GET /health` | _none_ | — | — | — | — |
+| `GET /openapi.json` | _none_ | — | — | — | — |
 
 ## `/admin`
 
@@ -76,6 +77,7 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `GET /admin/payments/escrow-events` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/payments/wallet-links/pending` | `admin` | `authenticate` | — | — | — |
+| `GET /admin/payments/fee-sponsor` | `admin` | `authenticate` | — | — | — |
 
 ## `/appointments`
 
@@ -87,14 +89,15 @@ Every route also passes the application middleware, in order:
 | `GET /appointments/doctor` | `doctor` | `authenticate` | — | — | — |
 | `POST /appointments/:appointmentId/check-in` | `patient` | `authenticate` | — | — | — |
 | `GET /appointments/:appointmentId/queue` | _none_ | `authenticate` | — | — | — |
-| `POST /appointments/:id/reschedule` | `patient` | `authenticate` | yes | — | — |
+| `POST /appointments/:id/reschedule` | `patient` | `authenticate` | yes | yes | — |
 | `POST /appointments/:id/cancel` | `patient` | `authenticate` | yes | — | — |
 | `POST /appointments/waitlist/join` | `patient` | `authenticate` | yes | — | — |
 | `POST /appointments/waitlist/leave` | `patient` | `authenticate` | yes | — | — |
 | `GET /appointments/waitlist/list` | `patient` | `authenticate` | — | — | — |
-| `POST /appointments/waitlist/accept` | `patient` | `authenticate` | yes | — | — |
+| `POST /appointments/waitlist/accept` | `patient` | `authenticate` | yes | yes | — |
 | `PATCH /appointments/:appointmentId/status` | `doctor` | `authenticate` | — | — | — |
 | `PATCH /appointments/:appointmentId/cancel` | `patient` | `authenticate` | — | — | — |
+| `POST /appointments/doctor/cancel-day` | `doctor` | `authenticate` | yes | — | `(anonymous)` |
 | `GET /appointments/:id` | _none_ | `authenticate` | — | — | — |
 | `POST /appointments/:appointmentId/consultation` | `doctor` | `authenticate` | yes | — | — |
 
@@ -119,6 +122,7 @@ Every route also passes the application middleware, in order:
 | `POST /auth/logout` | _none_ | — | — | — | `requireAllowedOrigin` |
 | `POST /auth/password-reset/request` | _none_ | — | — | — | — |
 | `POST /auth/password-reset/confirm` | _none_ | — | — | — | — |
+| `POST /auth/password` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `GET /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions/:id` | _none_ | `authenticate` | — | — | — |
@@ -129,6 +133,18 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `GET /availability/doctors/:doctorProfileId/slots` | _none_ | — | — | — | — |
 | `POST /availability/doctors/:doctorProfileId/slots/generate` | `doctor` | `authenticate` | — | — | — |
+| `GET /availability/closures` | _none_ | — | — | — | — |
+| `GET /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `POST /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `GET /availability/admin/closures/:closureId` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /availability/admin/closures/:closureId` | `admin` | `authenticate` | — | — | `(anonymous)`, `requireIfMatch` |
+| `DELETE /availability/admin/closures/:closureId` | `admin` | `authenticate` | — | — | `(anonymous)` |
+
+## `/calendar`
+
+| Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
+|---|---|---|---|---|---|
+| `GET /calendar/:token.ics` | _none_ | — | — | — | `(anonymous)` |
 
 ## `/consultations`
 
@@ -154,6 +170,8 @@ Every route also passes the application middleware, in order:
 | `GET /doctors` | _none_ | — | — | — | — |
 | `GET /doctors/me` | `doctor` | `authenticate` | — | — | — |
 | `PATCH /doctors/me` | `doctor` | `authenticate` | — | — | `requireIfMatch` |
+| `POST /doctors/me/calendar-feed` | `doctor` | `authenticate` | — | — | `(anonymous)` |
+| `DELETE /doctors/me/calendar-feed` | `doctor` | `authenticate` | — | — | `(anonymous)` |
 | `PUT /doctors/me/specialties` | `doctor` | `authenticate` | — | — | — |
 | `GET /doctors/:doctorProfileId` | _none_ | — | — | — | — |
 | `PATCH /doctors/:doctorProfileId/verification` | `admin` | `authenticate` | — | — | — |
@@ -164,7 +182,10 @@ Every route also passes the application middleware, in order:
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
 | `POST /facilities` | `admin` | `authenticate` | — | — | — |
+| `GET /facilities/me` | `facility` | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /facilities/me` | `facility` | `authenticate` | — | — | `(anonymous)`, `requireIfMatch` |
 | `GET /facilities/me/prices` | `facility` | `authenticate` | — | — | — |
+| `POST /facilities/me/verify-order` | `facility` | `authenticate` | — | — | — |
 | `POST /facilities/me/prices` | `facility` | `authenticate` | yes | — | — |
 | `POST /facilities/me/prices/retire` | `facility` | `authenticate` | yes | — | — |
 | `POST /facilities/:facilityId/capabilities` | `admin` | `authenticate` | — | — | — |
@@ -179,6 +200,13 @@ Every route also passes the application middleware, in order:
 | `GET /follow-ups/mine` | `patient` | `authenticate` | — | — | — |
 | `POST /follow-ups/:followUpId/book` | `patient` | `authenticate` | yes | — | — |
 
+## `/fulfillment-proofs`
+
+| Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
+|---|---|---|---|---|---|
+| `PUT /fulfillment-proofs/:proofId/attachment` | `facility` | `authenticate` | yes | — | `(anonymous)`, `proofBody` |
+| `GET /fulfillment-proofs/:proofId/attachment` | _none_ | `authenticate` | — | — | `(anonymous)` |
+
 ## `/intake`
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
@@ -190,9 +218,9 @@ Every route also passes the application middleware, in order:
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
-| `POST /lab-orders` | _none_ | `authenticate` | — | — | — |
-| `GET /lab-orders/:id` | _none_ | `authenticate` | — | — | — |
-| `POST /lab-orders/:id/fulfill` | `facility` | `authenticate` | — | — | — |
+| `POST /lab-orders` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `GET /lab-orders/:id` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `POST /lab-orders/:id/fulfill` | `facility` | `authenticate` | — | — | `(anonymous)` |
 
 ## `/lab-results`
 
@@ -200,6 +228,12 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `GET /lab-results/unacknowledged` | `admin, doctor` | `authenticate` | — | — | — |
 | `POST /lab-results/:labResultId/acknowledge` | `doctor` | `authenticate` | yes | — | — |
+
+## `/lab-tests`
+
+| Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
+|---|---|---|---|---|---|
+| `GET /lab-tests` | _none_ | `authenticate` | — | — | — |
 
 ## `/me`
 
@@ -217,6 +251,8 @@ Every route also passes the application middleware, in order:
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
+| `POST /notifications/webhooks/postmark` | _none_ | — | — | — | — |
+| `POST /notifications/webhooks/twilio` | _none_ | — | — | — | — |
 | `GET /notifications` | _none_ | `authenticate` | — | — | — |
 | `GET /notifications/unread-count` | _none_ | `authenticate` | — | — | — |
 | `POST /notifications/read-all` | _none_ | `authenticate` | — | — | — |
@@ -232,9 +268,10 @@ Every route also passes the application middleware, in order:
 | `POST /orders/consultations/:consultationId/lab-orders` | `doctor` | `authenticate` | yes | — | — |
 | `POST /orders/lab-orders/:labOrderId/result` | `facility` | `authenticate` | — | — | `labResultBody` |
 | `GET /orders/lab-orders/:labOrderId/result` | _none_ | `authenticate` | — | — | — |
+| `GET /orders/mine` | `patient` | `authenticate` | — | — | `(anonymous)` |
 | `POST /orders/:id/confirm-receipt` | `patient` | `authenticate` | — | — | — |
 | `POST /orders/:id/dispute` | `patient` | `authenticate` | — | — | — |
-| `GET /orders/:id` | _none_ | `authenticate` | — | — | — |
+| `GET /orders/:id` | _none_ | `authenticate` | — | — | `(anonymous)` |
 
 ## `/patients`
 
@@ -259,8 +296,10 @@ Every route also passes the application middleware, in order:
 | `GET /payments/facility/ledger.csv` | `facility` | `authenticate` | — | — | — |
 | `POST /payments/wallet-link` | `facility, patient` | `authenticate` | yes | — | — |
 | `GET /payments/wallet-link` | `facility, patient` | `authenticate` | — | — | — |
-| `GET /payments/intents/:id` | `admin` | `authenticate` | — | — | — |
+| `GET /payments/intents` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `GET /payments/intents/:id` | `admin, facility, patient` | `authenticate` | — | — | `(anonymous)` |
 | `POST /payments/intents/:id/prepare` | `patient` | `authenticate` | yes | — | — |
+| `POST /payments/intents/:id/submit` | `patient` | `authenticate` | yes | — | — |
 | `POST /payments/intents/:id/fund` | `admin` | `authenticate` | yes | yes | — |
 | `POST /payments/intents/:id/release` | `admin` | `authenticate` | yes | yes | — |
 | `POST /payments/intents/:id/refund` | `admin` | `authenticate` | yes | yes | — |
@@ -276,10 +315,17 @@ Every route also passes the application middleware, in order:
 | `GET /pharmacy-orders/orders/:orderId/fulfillments` | `admin, patient` | `authenticate` | — | — | — |
 | `PATCH /pharmacy-orders/fulfillments/:id` | `facility` | `authenticate` | yes | — | — |
 | `PATCH /pharmacy-orders/fulfillments/:id/items/:itemId` | `facility` | `authenticate` | yes | — | — |
-| `GET /pharmacy-orders/orders/:orderId/fulfillment-status` | _none_ | `authenticate` | — | — | — |
-| `POST /pharmacy-orders` | _none_ | `authenticate` | — | — | — |
-| `GET /pharmacy-orders/:id` | _none_ | `authenticate` | — | — | — |
-| `POST /pharmacy-orders/:id/fulfill` | `facility` | `authenticate` | — | — | — |
+| `GET /pharmacy-orders/orders/:orderId/fulfillment-status` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `GET /pharmacy-orders/facility/queue` | `facility` | `authenticate` | — | — | `(anonymous)` |
+| `POST /pharmacy-orders` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `GET /pharmacy-orders/:id` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `POST /pharmacy-orders/:id/fulfill` | `facility` | `authenticate` | — | — | `(anonymous)` |
+
+## `/prescriptions`
+
+| Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
+|---|---|---|---|---|---|
+| `GET /prescriptions/:id` | _none_ | `authenticate` | — | — | `(anonymous)` |
 
 ## `/referrals`
 
@@ -287,7 +333,7 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `POST /referrals` | `doctor` | `authenticate` | yes | — | — |
 | `POST /referrals/from-consultation/:consultationId` | `doctor` | `authenticate` | yes | — | — |
-| `POST /referrals/:referralId/accept` | `patient` | `authenticate` | yes | — | — |
+| `POST /referrals/:referralId/accept` | `patient` | `authenticate` | yes | yes | — |
 | `POST /referrals/:referralId/decline` | `patient` | `authenticate` | yes | — | — |
 | `POST /referrals/:referralId/withdraw` | `doctor` | `authenticate` | yes | — | — |
 | `GET /referrals/incoming` | `doctor` | `authenticate` | — | — | — |
