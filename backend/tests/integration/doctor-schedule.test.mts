@@ -144,12 +144,15 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
     expect(rangeRes.status).toBe(200);
     expect(rangeRes.body.length).toBe(4);
 
-    // Too wide range (>31 days) rejected
+    // Too wide range (>31 days) rejected. Both bounds are relative so the range
+    // stays wider than the cap once a past `from` is clamped to now.
+    const wideFrom = new Date(Date.now() + 1 * 24 * 60 * 60 * 1000).toISOString();
+    const wideTo = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000).toISOString();
     const wideRes = await request(app)
       .get(`/availability/doctors/${doctor.profileId}/slots`)
       .query({
-        from: '2026-12-01T00:00:00.000Z',
-        to: '2027-01-15T00:00:00.000Z',
+        from: wideFrom,
+        to: wideTo,
       });
     expect(wideRes.status).toBe(400);
     expect(wideRes.body.code).toBe('DATE_RANGE_TOO_LARGE');
@@ -158,8 +161,8 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
     const invertedRes = await request(app)
       .get(`/availability/doctors/${doctor.profileId}/slots`)
       .query({
-        from: '2026-11-30T00:00:00.000Z',
-        to: '2026-11-25T00:00:00.000Z',
+        from: wideTo,
+        to: wideFrom,
       });
     expect(invertedRes.status).toBe(400);
     expect(invertedRes.body.code).toBe('INVALID_DATE_RANGE');

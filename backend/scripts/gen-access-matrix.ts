@@ -203,7 +203,7 @@ export function joinPath(prefix: string, path: string): string {
   return `${prefix.replace(/\/$/, '')}${path}`;
 }
 
-const cell = (value: string) => value.replace(/\|/g, '\\|');
+const cell = (value: string) => value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 
 function renderTable(rows: Endpoint[]): string[] {
   const lines = [
