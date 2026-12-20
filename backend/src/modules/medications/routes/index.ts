@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireRole } from '../../../middleware/auth';
+import { apiRateLimit } from '../../../middleware/rate-limit';
 import * as medicationsController from '../controllers';
 
 export const medicationsRouter = Router();
@@ -12,10 +13,23 @@ medicationsRouter.get('/', authenticate, medicationsController.searchMedications
 
 // Issue #517: admin create/update/retire for the medication catalog.
 export const adminMedicationsRouter = Router();
-adminMedicationsRouter.post('/medications', authenticate, requireRole('admin'), medicationsController.createMedication);
-adminMedicationsRouter.patch('/medications/:id', authenticate, requireRole('admin'), medicationsController.updateMedication);
+adminMedicationsRouter.post(
+  '/medications',
+  apiRateLimit,
+  authenticate,
+  requireRole('admin'),
+  medicationsController.createMedication,
+);
+adminMedicationsRouter.patch(
+  '/medications/:id',
+  apiRateLimit,
+  authenticate,
+  requireRole('admin'),
+  medicationsController.updateMedication,
+);
 adminMedicationsRouter.post(
   '/medications/:id/retire',
+  apiRateLimit,
   authenticate,
   requireRole('admin'),
   medicationsController.retireMedication,
