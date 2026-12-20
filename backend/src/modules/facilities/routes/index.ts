@@ -10,7 +10,7 @@ export const facilitiesRouter = Router();
 // pattern as the flags module's `adminFlagsRouter`.
 export const adminFacilitiesRouter = Router();
 adminFacilitiesRouter.use(authenticate, requireRole('admin'));
-adminFacilitiesRouter.get('/facilities', facilitiesController.listAdminFacilities);
+adminFacilitiesRouter.get('/facilities', apiRateLimit, facilitiesController.listAdminFacilities);
 
 // Facility accounts are admin-created only (PRD OQ-2 — curated partner list,
 // no self-serve facility signup; `POST /auth/signup` refuses the role).
