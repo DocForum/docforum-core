@@ -13,6 +13,20 @@ import { fileURLToPath } from 'node:url';
 const SITE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CORE_ROOT = path.resolve(SITE_ROOT, '../..');
 
+// Issue #537: "Edit this page" links. Keyed by the synced page's path
+// relative to docs/site/ (the same `filePath` VitePress's `editLink.pattern`
+// receives), valued with the GitHub edit URL of the real source file on its
+// repo's default branch — never a commit, so the link never 404s once the
+// file moves on. Pages with no entry here (generated pages like
+// api/reference.md and api/errors.md, whose source is a build artifact, not
+// a repo file an editor could usefully "edit") get no edit link at all —
+// see config.ts's `transformPageData`.
+const editLinks = {};
+
+function recordEditLink(repo, filePath, to) {
+  editLinks[to] = `https://github.com/DocForum/${repo}/edit/main/${filePath}`;
+}
+
 async function copyLocal(from, to) {
   const src = path.join(CORE_ROOT, from);
   const dest = path.join(SITE_ROOT, to);
@@ -21,6 +35,7 @@ async function copyLocal(from, to) {
   // (e.g. ROADMAP.md -> docs/adr/0017-...md) has no page in the site.
   const content = rewriteRelativeLinks(await readFile(src, 'utf8'), 'docforum-core');
   await writeFile(dest, content);
+  recordEditLink('docforum-core', from, to);
   console.log(`  synced (local)  ${from} -> docs/site/${to}`);
 }
 
@@ -63,7 +78,15 @@ async function fetchRemote(repo, filePath, to) {
   const content = rewriteRelativeLinks(await res.text(), repo);
   await mkdir(path.dirname(dest), { recursive: true });
   await writeFile(dest, content);
+  recordEditLink(repo, filePath, to);
   console.log(`  synced (remote) ${repo}/${filePath} -> docs/site/${to}`);
+}
+
+async function writeEditLinksManifest() {
+  const dest = path.join(SITE_ROOT, '.vitepress/edit-links.json');
+  await mkdir(path.dirname(dest), { recursive: true });
+  await writeFile(dest, JSON.stringify(editLinks, null, 2) + '\n');
+  console.log(`\nWrote edit-links manifest (${Object.keys(editLinks).length} pages) -> docs/site/.vitepress/edit-links.json`);
 }
 
 async function syncOpenApiAndApiPages() {
@@ -199,6 +222,8 @@ async function main() {
     'docs/adr/0003-sdk-distribution-github-release-tarball.md',
     'repos/escrow/adr-0003.md',
   );
+
+  await writeEditLinksManifest();
 
   console.log('\nDone.');
 }

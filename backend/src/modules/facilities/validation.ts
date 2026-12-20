@@ -124,6 +124,26 @@ export const createFacilitySchema = z.object({
 
 export const addCapabilitySchema = facilityCapabilitySchema;
 
+/**
+ * GET /admin/facilities — the admin-only facility directory (issue #524).
+ * `q` matches the name, case-insensitively; keyset pagination like the other
+ * admin lists (`listAdminUsersQuerySchema` in users/validation.ts).
+ */
+export const listAdminFacilitiesQuerySchema = z
+  .object({
+    type: z.enum(['lab', 'pharmacy']).optional(),
+    capabilityType: z.enum(['lab_test', 'medication_dispense']).optional(),
+    detail: z.string().min(1).max(200).optional(),
+    q: z.string().min(1).max(200).optional(),
+    hasLocation: z.coerce.boolean().optional(),
+    active: z.coerce.boolean().optional(),
+    cursor: z.string().min(1).max(512).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();
+
+export type ListAdminFacilitiesQuery = z.infer<typeof listAdminFacilitiesQuerySchema>;
+
 export const retirePriceItemSchema = z.object({
   catalogItemCode: z.string().min(1).max(100),
   asset: z.string().min(1).max(120).optional(),

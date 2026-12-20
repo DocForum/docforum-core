@@ -44,6 +44,19 @@ function toPublicUser(user: UserRow): PublicUser {
   };
 }
 
+/**
+ * Batch account-deactivation lookup for other modules (issue #524): the
+ * facilities module's admin directory needs "is this account deactivated?"
+ * per row, and AGENTS.md's module-boundary rule says that must come from
+ * this service, never by reading `User` directly out of another module's
+ * repository.
+ */
+export async function getAccountStatusesByIds(ids: string[]): Promise<Map<string, { deactivatedAt: Date | null }>> {
+  if (ids.length === 0) return new Map();
+  const rows = await usersRepo.findDeactivatedAtByIds([...new Set(ids)]);
+  return new Map(rows.map((row) => [row.id, { deactivatedAt: row.deactivatedAt }]));
+}
+
 // --- Invites -------------------------------------------------------------
 
 export interface CreateAdminInviteInput {

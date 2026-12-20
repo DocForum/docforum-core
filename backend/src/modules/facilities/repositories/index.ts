@@ -279,6 +279,63 @@ export function listEligibleFacilityProfiles(
   `);
 }
 
+// --- Admin directory (issue #524) -----------------------------------------
+
+export interface AdminFacilityQuery {
+  type?: FacilityType;
+  capabilityType?: CapabilityType;
+  detail?: string;
+  q?: string;
+  hasLocation?: boolean;
+  /** Keyset position: return facilities strictly older than this one. */
+  before?: { createdAt: Date; id: string };
+  take: number;
+}
+
+/**
+ * One keyset page of the facility directory (issue #524). Deactivation is
+ * NOT resolved here — this module must not read `User` for that; the
+ * service layer calls `usersService.getAccountStatusesByIds` with the ids
+ * this returns.
+ */
+export function findAdminFacilitiesPage(query: AdminFacilityQuery) {
+  const where: Prisma.FacilityProfileWhereInput = {};
+  if (query.type) where.type = query.type;
+  if (query.q) where.name = { contains: query.q, mode: 'insensitive' };
+  if (query.hasLocation === true) where.latitude = { not: null };
+  if (query.hasLocation === false) where.latitude = null;
+  if (query.capabilityType || query.detail) {
+    where.capabilities = {
+      some: {
+        ...(query.capabilityType ? { capabilityType: query.capabilityType } : {}),
+        ...(query.detail ? { detail: query.detail } : {}),
+      },
+    };
+  }
+  if (query.before) {
+    where.OR = [
+      { createdAt: { lt: query.before.createdAt } },
+      { createdAt: query.before.createdAt, id: { lt: query.before.id } },
+    ];
+  }
+  return prisma.facilityProfile.findMany({
+    where,
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      address: true,
+      latitude: true,
+      longitude: true,
+      createdAt: true,
+      userId: true,
+      capabilities: { select: { capabilityType: true, detail: true } },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: query.take,
+  });
+}
+
 // --- Account creation (issue #14, admin-only) -----------------------------
 // These run on the caller's transaction client: a facility account is a
 // User + FacilityProfile + its capabilities or nothing — a half-created

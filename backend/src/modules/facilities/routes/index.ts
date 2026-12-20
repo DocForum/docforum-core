@@ -6,6 +6,12 @@ import * as facilitiesController from '../controllers';
 
 export const facilitiesRouter = Router();
 
+// Admin directory (issue #524), mounted at `/admin` — same two-router
+// pattern as the flags module's `adminFlagsRouter`.
+export const adminFacilitiesRouter = Router();
+adminFacilitiesRouter.use(authenticate, requireRole('admin'));
+adminFacilitiesRouter.get('/facilities', facilitiesController.listAdminFacilities);
+
 // Facility accounts are admin-created only (PRD OQ-2 — curated partner list,
 // no self-serve facility signup; `POST /auth/signup` refuses the role).
 // Server-side gate, same pattern as admin-gated doctor verification in

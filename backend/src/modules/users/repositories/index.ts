@@ -24,6 +24,18 @@ export function countActiveUsersByRole(role: Role) {
   return prisma.user.count({ where: { role, deactivatedAt: null } });
 }
 
+/**
+ * Batch-fetch deactivation state by user id (issue #524). Other modules must
+ * go through `services.getAccountStatusesByIds` for this, never through this
+ * repository directly.
+ */
+export function findDeactivatedAtByIds(ids: string[]) {
+  return prisma.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, deactivatedAt: true },
+  });
+}
+
 export interface AdminUserQuery {
   role?: Role;
   state?: 'active' | 'deactivated' | 'deleted';

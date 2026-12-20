@@ -267,6 +267,24 @@ describe('query budgets for list endpoints', () => {
     });
     adminToken = (await createUser('admin', 'closure-admin')).token;
 
+    // Admin facility directory (issue #524): one facility tagged "solo" and
+    // 50 tagged "bulk", each with a capability row, so the same `q` filter
+    // can select the 1-row vs 50-row page.
+    async function createPlainFacility(label: string, name: string) {
+      const account = await createUser('facility', label);
+      const profile = await prisma.facilityProfile.create({
+        data: { userId: account.user.id, name, type: 'lab' },
+      });
+      await prisma.facilityCapability.create({
+        data: { facilityProfileId: profile.id, capabilityType: 'lab_test' },
+      });
+      return profile;
+    }
+    await createPlainFacility(`admin-facility-solo-${runId}`, `Budget Solo Lab ${runId}`);
+    for (let index = 0; index < 50; index += 1) {
+      await createPlainFacility(`admin-facility-bulk-${runId}-${index}`, `Budget Bulk Lab ${runId} ${index}`);
+    }
+
     // Public doctor search: 50 verified doctors with a specialty and one open
     // slot each, plus the two doctors above. Measured with `limit=1` and
     // `limit=50` (result size, not a different query shape).
@@ -454,12 +472,29 @@ describe('query budgets for list endpoints', () => {
   });
 
   it('keeps GET /pharmacy-orders/facility/queue constant from 1 to 50 records', async () => {
+    // Was 3 before issue #525 added the `labOrder: { select: { urgency } }`
+    // include (urgent-first ordering) — one more relation fetched in the
+    // same batched query pattern as the existing `facility` include, not a
+    // per-row lookup.
     const { one, fifty } = await expectConstantBudget(
-      3,
+      4,
       (a) => a.get('/pharmacy-orders/facility/queue').set('Authorization', `Bearer ${smallFacilityToken}`),
       (a) => a.get('/pharmacy-orders/facility/queue').set('Authorization', `Bearer ${manyFacilityToken}`),
     );
     expect(one.response.body.records).toHaveLength(1);
     expect(fifty.response.body.records).toHaveLength(50);
+  });
+
+  it('keeps GET /admin/facilities constant from 1 to 50 results (issue #524)', async () => {
+    // One query for the facility page, one batched query for its
+    // `capabilities` relation, one batched call into the users service for
+    // deactivation status — all independent of page size.
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/admin/facilities').query({ q: `Budget Solo Lab ${runId}` }).set('Authorization', `Bearer ${adminToken}`),
+      (a) => a.get('/admin/facilities').query({ q: `Budget Bulk Lab ${runId}`, limit: 50 }).set('Authorization', `Bearer ${adminToken}`),
+    );
+    expect(one.response.body.facilities).toHaveLength(1);
+    expect(fifty.response.body.facilities).toHaveLength(50);
   });
 });

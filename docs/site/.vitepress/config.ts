@@ -1,9 +1,34 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
 
 // GitHub Pages project site — served at /docforum-core/, not domain root.
 // Only set when building for Pages (see .github/workflows/deploy-docs.yml)
 // so local `npm run dev`/`preview` still work at plain "/".
 const base = process.env.GITHUB_PAGES ? '/docforum-core/' : '/';
+
+// Issue #537: "Edit this page" links to each page's real source, written by
+// scripts/sync-docs.mjs (run before every dev/build — see package.json) as
+// it syncs content in. Keyed by page path relative to docs/site/, same as
+// the `filePath` VitePress's `editLink.pattern` receives. Read synchronously
+// since `defineConfig` itself isn't async; empty if sync hasn't run yet
+// (e.g. a config-only edit), which just means no page gets an edit link
+// until the next sync — never a wrong one.
+const editLinksPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'edit-links.json');
+const editLinks: Record<string, string> = existsSync(editLinksPath)
+  ? JSON.parse(readFileSync(editLinksPath, 'utf8'))
+  : {};
+
+// VitePress serializes `themeConfig.editLink.pattern` with `.toString()` to
+// ship it to the client, which drops any outer closure (an unrelated
+// `ReferenceError: editLinks is not defined` at build time otherwise) — so
+// the manifest has to be baked into the function's own source text, not
+// captured from a surrounding `const`.
+const editLinkPattern = new Function(
+  'payload',
+  `const editLinks = ${JSON.stringify(editLinks)}; return editLinks[payload.filePath] || 'https://github.com/DocForum';`,
+) as (payload: { filePath: string }) => string;
 
 export default defineConfig({
   base,
@@ -20,6 +45,16 @@ export default defineConfig({
   // reason — relative paths mean nothing inside this site's tree.)
   ignoreDeadLinks: false,
 
+  // Issue #537: pages with no entry in the manifest (generated pages like
+  // api/reference.md and api/errors.md, whose source is a build artifact,
+  // not a repo file) get no edit link — `pattern` alone can't suppress a
+  // link per page, so unmappable pages are opted out via frontmatter here.
+  transformPageData(pageData) {
+    if (!editLinks[pageData.relativePath]) {
+      pageData.frontmatter.editLink = false;
+    }
+  },
+
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }],
     [
@@ -33,6 +68,15 @@ export default defineConfig({
 
   themeConfig: {
     logo: '/favicon.svg',
+
+    // Issue #537. `filePath` is relative to docs/site/, matching the
+    // manifest's keys. Falls back to the org page only if `pattern` is ever
+    // reached for a page `transformPageData` didn't already opt out above —
+    // belt and braces, not expected to render.
+    editLink: {
+      pattern: editLinkPattern,
+      text: 'Edit this page on GitHub',
+    },
 
     nav: [
       { text: 'Product', link: '/product/prd' },
