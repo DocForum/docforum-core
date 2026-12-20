@@ -54,6 +54,13 @@ Every route also passes the application middleware, in order:
 | `POST /admin/specialties/:id/retire` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/feature-flags` | `admin` | `authenticate` | — | — | — |
 | `PATCH /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
+| `GET /admin/lab-tests` | `admin` | `authenticate` | — | — | — |
+| `POST /admin/lab-tests` | `admin` | `authenticate` | — | — | — |
+| `PATCH /admin/lab-tests/:id` | `admin` | `authenticate` | — | — | — |
+| `POST /admin/lab-tests/:id/retire` | `admin` | `authenticate` | — | — | — |
+| `POST /admin/medications` | `admin` | `authenticate` | — | — | — |
+| `PATCH /admin/medications/:id` | `admin` | `authenticate` | — | — | — |
+| `POST /admin/medications/:id/retire` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/metrics` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/orders/disputes` | `admin` | `authenticate` | — | — | — |
 | `POST /admin/orders/disputes/:id/resolve` | `admin` | `authenticate` | — | — | — |

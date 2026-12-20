@@ -2462,6 +2462,27 @@ export const ERROR_CATALOGUE = {
     meaning: 'No lab test matches the catalog code.',
     guidance: 'Pick a code from the lab test catalogue.',
   },
+  LAB_TEST_DUPLICATE: {
+    status: 409,
+    module: 'lab-tests',
+    message: 'Lab test with this code or name already exists.',
+    meaning: 'An admin tried to create a lab test whose code or name is already in the catalogue.',
+    guidance: 'Pick a different code/name, or update the existing row instead.',
+  },
+  MEDICATION_NOT_FOUND: {
+    status: 404,
+    module: 'medications',
+    message: 'Medication not found.',
+    meaning: 'No medication matches the identifier.',
+    guidance: 'Check the medication id.',
+  },
+  MEDICATION_DUPLICATE: {
+    status: 409,
+    module: 'medications',
+    message: 'Medication with this generic name, strength, form and route already exists.',
+    meaning: 'An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue.',
+    guidance: 'Pick different variant fields, or update the existing row instead.',
+  },
 } as const satisfies Record<string, ErrorDefinition>;
 
 export type ErrorCode = keyof typeof ERROR_CATALOGUE;
