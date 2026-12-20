@@ -8,7 +8,9 @@ export const paymentsRouter = Router();
 
 // Issue #527: registered before '/mine' so a literal '.csv' suffix is never
 // at risk of being swallowed by a future param-style route added after it.
-paymentsRouter.get('/mine.csv', authenticate, requireRole('patient'), paymentsController.exportMyPaymentHistoryCsv);
+// Rate-limited like the admin list routes: a CSV export is heavier than a
+// normal paginated read, so it is worth the same cap.
+paymentsRouter.get('/mine.csv', apiRateLimit, authenticate, requireRole('patient'), paymentsController.exportMyPaymentHistoryCsv);
 paymentsRouter.get('/mine', authenticate, requireRole('patient'), paymentsController.listMyPayments);
 paymentsRouter.get('/facility/ledger', authenticate, requireRole('facility'), paymentsController.listFacilityLedger);
 // Issue #329: the same ledger as a streamed CSV download.
