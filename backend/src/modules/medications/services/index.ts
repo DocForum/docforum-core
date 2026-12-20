@@ -111,7 +111,7 @@ export async function createMedication(
         action: 'medication.created',
         fromState: null,
         toState: 'active',
-        metadata: { genericName: medication.genericName },
+        metadata: { medicationId: medication.id },
       });
       return medication;
     } catch (err: any) {
@@ -200,7 +200,7 @@ export async function retireMedication(actor: auditService.AuditActor, id: strin
       action: 'medication.retired',
       fromState: 'active',
       toState: 'retired',
-      metadata: { genericName: medication.genericName },
+      metadata: { medicationId: medication.id },
     });
     return updated;
   });
