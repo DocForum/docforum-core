@@ -37,10 +37,13 @@
 // JSON: an array of { genericName, strength, form, route, externalCode? }
 //       (a raw openFDA `results` array is accepted too).
 //
-// Exits non-zero on any malformed row — a half-imported catalog is worse than
-// a failed one.
+// A malformed row (missing generic name, strength or form) is skipped and
+// counted, not a hard failure — see toMedication(). The run only exits
+// non-zero for a structural problem: a bad CLI argument, an unreadable
+// file, or an openFDA request that fails outright.
 import 'dotenv/config';
 import fs from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 
@@ -48,8 +51,7 @@ const OPENFDA_URL = 'https://api.fda.gov/drug/ndc.json';
 const BATCH_SIZE = 500;
 
 function fail(message) {
-  console.error(`import-medications: ${message}`);
-  process.exit(1);
+  throw new Error(message);
 }
 
 // Prisma 7 requires a driver adapter (see ADR 0006); same shape as
@@ -134,8 +136,8 @@ async function loadRecords(args) {
   return body.results ?? [];
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2));
+export async function main(argv = process.argv.slice(2)) {
+  const args = parseArgs(argv);
   const records = await loadRecords(args);
   console.log(`import-medications: ${records.length} source record(s)`);
 
@@ -208,8 +210,16 @@ async function main() {
   console.log(`import-medications: done — ${written} row(s) written, ${skipped} skipped, catalog now ${total} row(s)`);
 }
 
-main()
-  .catch((error) => fail(error instanceof Error ? error.message : String(error)))
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+const isCliEntryPoint =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isCliEntryPoint) {
+  main()
+    .catch((error) => {
+      console.error(`import-medications: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}

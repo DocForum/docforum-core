@@ -30,6 +30,7 @@ import * as notificationsService from '../../notifications/services';
 import type { Prisma } from '@prisma/client';
 import { transitionPaymentIntentStatus } from './state-machine';
 import { facilityLedgerCsvChunks, type LedgerCsvFilters } from './ledger-csv';
+import { patientHistoryCsvChunks, type PatientHistoryCsvFilters } from './patient-history-csv';
 // Types are inferred from the prisma instance; use 'as' assertions where needed
 
 import {
@@ -499,6 +500,14 @@ export async function listFacilityPaymentLedger(userId: string, filters: Payment
 export async function openFacilityLedgerCsv(userId: string, filters: LedgerCsvFilters): Promise<AsyncGenerator<string>> {
   const facilityId = await getOwnFacilityProfileId(userId);
   return facilityLedgerCsvChunks(facilityId, filters);
+}
+
+/** GET /payments/mine.csv (issue #527). Resolves the caller's own patient
+ * profile BEFORE returning, same ownership-first shape as the ledger CSV
+ * above, then hands back a lazy chunk stream. */
+export async function openMyPaymentHistoryCsv(userId: string, filters: PatientHistoryCsvFilters): Promise<AsyncGenerator<string>> {
+  const profile = await getMyPatientProfile(userId);
+  return patientHistoryCsvChunks(profile.id, filters);
 }
 
 /** Public, non-identifying references only: the escrow is on a public
