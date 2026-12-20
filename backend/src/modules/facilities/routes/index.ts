@@ -7,10 +7,16 @@ import * as facilitiesController from '../controllers';
 export const facilitiesRouter = Router();
 
 // Admin directory (issue #524), mounted at `/admin` — same two-router
-// pattern as the flags module's `adminFlagsRouter`.
+// pattern as the flags module's `adminFlagsRouter`. Rate limit and auth are
+// applied per-route (not via `.use()`) to match this module's other routes.
 export const adminFacilitiesRouter = Router();
-adminFacilitiesRouter.use(authenticate, requireRole('admin'));
-adminFacilitiesRouter.get('/facilities', apiRateLimit, facilitiesController.listAdminFacilities);
+adminFacilitiesRouter.get(
+  '/facilities',
+  apiRateLimit,
+  authenticate,
+  requireRole('admin'),
+  facilitiesController.listAdminFacilities,
+);
 
 // Facility accounts are admin-created only (PRD OQ-2 — curated partner list,
 // no self-serve facility signup; `POST /auth/signup` refuses the role).
