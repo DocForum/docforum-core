@@ -54,6 +54,7 @@ Every route also passes the application middleware, in order:
 | `POST /admin/specialties/:id/retire` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/feature-flags` | `admin` | `authenticate` | — | — | — |
 | `PATCH /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
+| `DELETE /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/metrics` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/orders/disputes` | `admin` | `authenticate` | — | — | — |
 | `POST /admin/orders/disputes/:id/resolve` | `admin` | `authenticate` | — | — | — |

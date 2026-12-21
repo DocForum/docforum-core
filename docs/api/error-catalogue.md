@@ -451,6 +451,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `FLAG_IN_USE` | 409 | The flag key is on the exported list of code-referenced flags. | Stop referencing the flag in code before deleting it. |
 | `FLAG_NOT_FOUND` | 404 | No feature flag matches the identifier. | Check the flag key. |
 
 ## Metrics

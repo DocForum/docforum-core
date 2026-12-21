@@ -4,9 +4,11 @@
 // modules/ because it is wiring, not business logic.
 //
 // Not yet contributed: payments stuck in intermediate states, failed jobs,
-// referrals pending too long, orders not routed to a facility. Each needs a
-// count-and-age service in its own module before it can be listed here.
+// orders not routed to a facility. Each needs a count-and-age service in its
+// own module before it can be listed here.
 import { doctorVerificationQueueCounts } from './modules/doctors/services';
+import { openDisputeCounts } from './modules/orders/services';
+import { stalePendingReferralCounts } from './modules/referrals/services';
 import {
   createOverviewCache,
   runOverviewSections,
@@ -20,6 +22,18 @@ const SECTIONS: AdminOverviewSectionDefinition[] = [
     label: 'Doctors awaiting verification',
     drillDownPath: '/doctors?verificationStatus=pending',
     run: doctorVerificationQueueCounts,
+  },
+  {
+    key: 'referrals-pending-too-long',
+    label: 'Referrals pending too long',
+    drillDownPath: '/admin/referrals?status=pending',
+    run: stalePendingReferralCounts,
+  },
+  {
+    key: 'open-order-disputes',
+    label: 'Open order disputes',
+    drillDownPath: '/admin/disputes',
+    run: openDisputeCounts,
   },
 ];
 

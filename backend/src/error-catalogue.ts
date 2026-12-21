@@ -2448,6 +2448,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'No feature flag matches the identifier.',
     guidance: 'Check the flag key.',
   },
+  FLAG_IN_USE: {
+    status: 409,
+    module: 'flags',
+    message: 'This feature flag is still referenced in code and cannot be deleted.',
+    meaning: 'The flag key is on the exported list of code-referenced flags.',
+    guidance: 'Stop referencing the flag in code before deleting it.',
+  },
   METRICS_UNAVAILABLE: {
     status: 503,
     module: 'metrics',
