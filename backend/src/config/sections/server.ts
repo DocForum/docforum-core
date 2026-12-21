@@ -17,6 +17,18 @@ export const http = {
   requestDeadline: positiveNumber(process.env.HTTP_REQUEST_DEADLINE_MS, 30_000),
 } as const;
 
+// Grace period after readiness flips to `draining` before the HTTP server
+// closes (Phase 9, issue #546), in milliseconds. Lets a load balancer notice
+// the 503 before new connections stop being accepted. 0 keeps the immediate
+// close. Negative or non-numeric values fall back to 0.
+const rawShutdownReadinessGraceMs = Number(process.env.SHUTDOWN_READINESS_GRACE_MS);
+export const shutdownReadinessGraceMs =
+  process.env.SHUTDOWN_READINESS_GRACE_MS !== undefined &&
+  Number.isFinite(rawShutdownReadinessGraceMs) &&
+  rawShutdownReadinessGraceMs >= 0
+    ? rawShutdownReadinessGraceMs
+    : 0;
+
 export const port = Number(process.env.PORT ?? 4000);
 export const databaseUrl = requireEnv('DATABASE_URL');
 const publicApiUrl = new URL(
