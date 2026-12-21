@@ -90,6 +90,14 @@ export async function signup(req: Request, res: Response) {
   sessionResponse(res, session);
 }
 
+/** `GET /auth/password-policy` — public password rules (Phase 8, issue #509).
+ * The only deliberate exception to the global `no-store`: it holds no user
+ * data and may be cached briefly. */
+export function getPasswordPolicy(_req: Request, res: Response) {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.status(200).json(authService.getPasswordPolicy());
+}
+
 export async function login(req: Request, res: Response) {
   const input = loginSchema.parse(req.body);
   try {
@@ -282,6 +290,14 @@ export async function verifyTwoFactor(req: Request, res: Response) {
 export async function twoFactorStatus(req: Request, res: Response) {
   const status = await authService.getTwoFactorStatus(requireUserId(req));
   res.status(200).json(status);
+}
+
+/** `POST /auth/2fa/recovery-codes` — replaces recovery codes after a fresh
+ * TOTP code (Phase 8, issue #508). */
+export async function regenerateTwoFactorRecoveryCodes(req: Request, res: Response) {
+  const { code } = totpCodeSchema.parse(req.body);
+  const result = await authService.regenerateTwoFactorRecoveryCodes(requireUserId(req), code, auditActor(req));
+  res.status(200).json(result);
 }
 
 /** `POST /auth/2fa/disable` — requires a current code or recovery code. */

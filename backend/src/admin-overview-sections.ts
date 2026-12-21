@@ -3,9 +3,10 @@
 // the overview shows, so adding a queue is one line here. Lives outside
 // modules/ because it is wiring, not business logic.
 //
-// Not yet contributed: payments stuck in intermediate states, failed jobs,
-// referrals pending too long, orders not routed to a facility. Each needs a
+// Not yet contributed: payments stuck in intermediate states, referrals
+// pending too long, orders not routed to a facility. Each needs a
 // count-and-age service in its own module before it can be listed here.
+import { getOutboxBacklogStats } from './events';
 import { doctorVerificationQueueCounts } from './modules/doctors/services';
 import {
   createOverviewCache,
@@ -20,6 +21,12 @@ const SECTIONS: AdminOverviewSectionDefinition[] = [
     label: 'Doctors awaiting verification',
     drillDownPath: '/doctors?verificationStatus=pending',
     run: doctorVerificationQueueCounts,
+  },
+  {
+    key: 'outbox-backlog',
+    label: 'Outbox backlog and dead letters',
+    drillDownPath: '/admin/outbox/dead-letters',
+    run: getOutboxBacklogStats,
   },
 ];
 

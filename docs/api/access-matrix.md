@@ -108,10 +108,12 @@ Every route also passes the application middleware, in order:
 | `POST /auth/signup` | _none_ | — | — | — | — |
 | `POST /auth/signup-with-invite` | _none_ | — | — | — | — |
 | `POST /auth/login` | _none_ | — | — | — | — |
+| `GET /auth/password-policy` | _none_ | — | — | — | — |
 | `POST /auth/2fa/setup` | _none_ | `authenticateMfaEnrollmentOrAccess` | — | — | — |
 | `POST /auth/2fa/enable` | _none_ | `authenticateMfaEnrollmentOrAccess` | — | — | — |
 | `POST /auth/2fa/verify` | _none_ | — | — | — | — |
 | `GET /auth/2fa/status` | _none_ | `authenticate` | — | — | — |
+| `POST /auth/2fa/recovery-codes` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `POST /auth/2fa/disable` | _none_ | `authenticate` | — | — | — |
 | `POST /auth/verify-email` | _none_ | — | — | — | — |
 | `POST /auth/verify-email/resend` | _none_ | `authenticate` | — | — | — |
