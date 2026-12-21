@@ -12,7 +12,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import EmbeddedPostgres from 'embedded-postgres';
-import { config } from '../../src/config';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5485;
@@ -66,7 +65,7 @@ describe('security response headers', () => {
     const res = await request(app).get('/specialties');
     expect(res.status).toBe(200);
     expectBaselineHeaders(res.headers);
-    expect(res.headers['cache-control']).toBe(`public, max-age=${config.specialtiesSymptomsCacheMaxAgeSeconds}`);
+    expect(res.headers['cache-control']).toBe('public, max-age=300');
     expect(res.headers.etag).toBeDefined();
   });
 
@@ -100,7 +99,7 @@ describe('security response headers', () => {
       .set('Access-Control-Request-Method', 'GET');
     expect(res.status).toBeLessThan(300);
     expectBaselineHeaders(res.headers);
-    expect(res.headers['access-control-max-age']).toBe(String(config.corsPreflightMaxAgeSeconds));
+    expect(res.headers['access-control-max-age']).toBe('600');
   });
 
   it('does not set Access-Control-Max-Age on preflight from disallowed origin', async () => {
