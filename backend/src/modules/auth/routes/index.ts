@@ -25,8 +25,11 @@ authRouter.post('/2fa/enable', authenticateMfaEnrollmentOrAccess, authController
 authRouter.post('/2fa/verify', authController.verifyTwoFactor);
 authRouter.get('/2fa/status', authenticate, authController.twoFactorStatus);
 // Phase 8, issue #508 — replace recovery codes with a fresh set; only a
-// current TOTP code is accepted (never a recovery code).
-authRouter.post('/2fa/recovery-codes', authenticate, authController.regenerateTwoFactorRecoveryCodes);
+// current TOTP code is accepted (never a recovery code). Rate-limited like
+// the other authenticated write routes (CodeQL js/missing-rate-limiting):
+// each call verifies a TOTP code, so an unthrottled caller could brute-force
+// codes or use it as a CPU amplifier.
+authRouter.post('/2fa/recovery-codes', apiRateLimit, authenticate, authController.regenerateTwoFactorRecoveryCodes);
 authRouter.post('/2fa/disable', authenticate, authController.disableTwoFactor);
 
 // Phase 8, issue #34 — email verification.
