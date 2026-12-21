@@ -30,8 +30,16 @@ export function formatSseEvent(event: StreamEvent): string {
   return `${lines.join('\n')}\n\n`;
 }
 
+/** Retry hint range for clients told to reconnect on shutdown, in
+ * milliseconds. Each stream gets its own random value so reconnects are
+ * spread out instead of all arriving at once. */
+export const SHUTDOWN_RECONNECT_RETRY_MIN_MS = 1_000;
+export const SHUTDOWN_RECONNECT_RETRY_MAX_MS = 5_000;
+
 export interface StreamSink {
   write(frame: string): void;
+  /** End the stream. The hub calls this after the final reconnect frame. */
+  end?(): void;
 }
 
 export class NotificationHub {
@@ -80,6 +88,23 @@ export class NotificationHub {
     return delivered;
   }
 
+  /**
+   * Close every open stream with a final `reconnect` frame (issue #545).
+   * Each stream gets a small random `retry:` so clients reconnect spread
+   * out. Returns how many streams were closed.
+   */
+  closeAllForShutdown(random: () => number = Math.random): number {
+    const sinks = [...this.streams.values()].flatMap((set) => [...set]);
+    this.streams.clear();
+    const span = SHUTDOWN_RECONNECT_RETRY_MAX_MS - SHUTDOWN_RECONNECT_RETRY_MIN_MS + 1;
+    for (const sink of sinks) {
+      const retryMs = SHUTDOWN_RECONNECT_RETRY_MIN_MS + Math.floor(random() * span);
+      sink.write(reconnectFrame(retryMs));
+      sink.end?.();
+    }
+    return sinks.length;
+  }
+
   /** Open stream count for a user. Used by tests and diagnostics. */
   count(userId: string): number {
     return this.streams.get(userId)?.size ?? 0;
@@ -91,4 +116,15 @@ export const notificationHub = new NotificationHub();
 /** Write a `token-expired` event so the client knows to refresh and reconnect. */
 export function tokenExpiredFrame(): string {
   return formatSseEvent({ event: 'token-expired', data: { reason: 'access-token-expired' } });
+}
+
+/** Write a `reconnect` event (issue #545) so a client reconnects after a
+ * server shutdown, with `retryMs` as its reconnect delay hint. */
+export function reconnectFrame(retryMs: number): string {
+  return `retry: ${retryMs}\n\n${formatSseEvent({ event: 'reconnect', data: { reason: 'server-shutdown' } })}`;
+}
+
+/** Close every open notification stream before the HTTP server closes. */
+export function closeAllNotificationStreams(): number {
+  return notificationHub.closeAllForShutdown();
 }

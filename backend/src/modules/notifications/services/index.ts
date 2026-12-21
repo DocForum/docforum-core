@@ -21,6 +21,8 @@ import { notificationBroker } from './fanout';
 // module's service surface for src/server.ts and src/health/readiness.ts.
 export { getNotificationFanoutState, startNotificationFanout } from './fanout';
 export type { FanoutState } from './fanout';
+// Issue #545: close open SSE streams (with a final reconnect frame) on shutdown.
+export { closeAllNotificationStreams } from './stream';
 
 export interface NotificationMessage {
   to: string;
