@@ -28,6 +28,7 @@ pharmacyOrdersRouter.get('/fulfillments/:id', authenticate, pharmacyOrdersContro
 // (issue #515, ADR 0019 Phase B part 1).
 pharmacyOrdersRouter.post(
   '/fulfillments/:id/confirm-receipt',
+  apiRateLimit,
   authenticate,
   requireRole('patient'),
   pharmacyOrdersController.confirmFulfillmentReceipt,
