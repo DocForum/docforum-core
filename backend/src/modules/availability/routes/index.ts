@@ -18,9 +18,12 @@ availabilityRouter.post(
 );
 
 // Issue #493: the same single-day generation applied to an explicit list of
-// dates, in one request. Same authorization as the single-day route.
+// dates, in one request. Same authorization as the single-day route, plus
+// the per-IP limiter (CodeQL js/missing-rate-limiting) since a batch call
+// does more work per request than the single-day route.
 availabilityRouter.post(
   '/doctors/:doctorProfileId/slots/generate-batch',
+  apiRateLimit,
   authenticate,
   requireRole('doctor'),
   availabilityController.generateSlotsBatch,
