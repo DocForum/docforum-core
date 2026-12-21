@@ -10,6 +10,7 @@ import { ChunkWriter, EXPORT_SCHEMA_VERSION, ExportSectionError, writeExportBund
 import { listExportSections, type PatientExportSection } from './export-registry';
 import type { PatientExport, PatientExportStatus } from '@prisma/client';
 import * as authService from '../../auth/services';
+import { getObjectStorage } from '../../../utils/object-storage';
 
 // The registry is part of this module's service surface: other modules
 // import `PatientExportSection`/`paginate` from here to build their section,
@@ -146,9 +147,32 @@ export async function getMyExport(userId: string, exportId: string): Promise<Pat
 export interface ExportDownload {
   filename: string;
   sizeBytes: number;
-  /** Yields the stored chunks in order, one database read per chunk. Throws
-   * if the artifact disappears mid-stream (cleanup raced the download). */
+  /** Yields the stored artifact (object-storage bundle or fallback chunks in
+   * order). Throws if the artifact disappears before/during the read (cleanup
+   * raced the download). */
   chunks(): AsyncGenerator<string>;
+}
+
+export const EXPORT_CONTENT_TYPE = 'application/json';
+
+/** Server-generated private object key. If an attempt is requeued, the next
+ * claim gets a new attempt number and therefore a new key (issue #514). */
+export function exportObjectKey(exportId: string, attempt: number): string {
+  return `patient-exports/${exportId}/${attempt}.json`;
+}
+
+function usesObjectStorage(): boolean {
+  return config.objectStorage.driver !== 'none';
+}
+
+async function deleteStoredExportObject(key: string, context: string): Promise<void> {
+  try {
+    await getObjectStorage().deleteObject(key);
+  } catch (err) {
+    logger.error(
+      `[jobs] ${context}: failed to delete export object (${err instanceof Error ? err.name : typeof err})`,
+    );
+  }
 }
 
 export async function openMyExportDownload(userId: string, exportId: string): Promise<ExportDownload> {
@@ -157,15 +181,24 @@ export async function openMyExportDownload(userId: string, exportId: string): Pr
   if (status === 'expired') {
     throw new HttpError('EXPORT_EXPIRED', 'This export has expired. Request a new one.');
   }
-  if (status !== 'ready' || record.chunkCount === null || record.sizeBytes === null) {
+  const hasObject = record.bundleObjectKey !== null;
+  if (status !== 'ready' || record.sizeBytes === null || (!hasObject && record.chunkCount === null)) {
     throw new HttpError('EXPORT_NOT_READY', `This export is '${status}', not ready to download.`);
   }
-  const { attempt, chunkCount } = record;
+  const { attempt, chunkCount, bundleObjectKey } = record;
   return {
     filename: `docforum-export-${record.id}.json`,
     sizeBytes: record.sizeBytes,
     async *chunks() {
-      for (let seq = 0; seq < chunkCount; seq += 1) {
+      if (bundleObjectKey) {
+        const object = await getObjectStorage().getObject(bundleObjectKey);
+        if (!object) throw new Error('EXPORT_ARTIFACT_MISSING');
+        yield object.body.toString('utf8');
+        return;
+      }
+      // Existing in-flight exports created before issue #514 (and the
+      // driver `none` preview fallback) keep using Postgres chunks.
+      for (let seq = 0; seq < (chunkCount ?? 0); seq += 1) {
         const chunk = await patientsRepo.findExportChunk(record.id, attempt, seq);
         if (!chunk) throw new Error('EXPORT_ARTIFACT_MISSING');
         yield chunk.data;
@@ -189,8 +222,22 @@ async function generateClaimedExport(
   sections: PatientExportSection[],
 ): Promise<PatientExportStatus> {
   const { id: exportId, attempt } = record;
+  const useObjectStorage = usesObjectStorage();
+  const objectKey = useObjectStorage ? exportObjectKey(exportId, attempt) : null;
+  const objectChunks: string[] = [];
+  let objectWritten = false;
   const writer = new ChunkWriter(
-    { writeChunk: (seq, data) => patientsRepo.createExportChunk(exportId, attempt, seq, data).then(() => undefined) },
+    useObjectStorage
+      ? {
+          // Object storage upload takes the complete bundle buffer; chunks
+          // are collected here and written once generation succeeds.
+          writeChunk: async (_seq, data) => {
+            objectChunks.push(data);
+          },
+        }
+      : {
+          writeChunk: (seq, data) => patientsRepo.createExportChunk(exportId, attempt, seq, data).then(() => undefined),
+        },
     config.patientExport.chunkBytes,
   );
   const generatedAt = new Date();
@@ -211,6 +258,14 @@ async function generateClaimedExport(
       pageSize: config.patientExport.pageSize,
       writer,
     }));
+    if (objectKey) {
+      await getObjectStorage().putObject({
+        key: objectKey,
+        body: Buffer.from(objectChunks.join(''), 'utf8'),
+        contentType: EXPORT_CONTENT_TYPE,
+      });
+      objectWritten = true;
+    }
   } catch (err) {
     const section = err instanceof ExportSectionError ? err.section : null;
     // Log the error *type* only — a driver or section error message can
@@ -221,6 +276,9 @@ async function generateClaimedExport(
         cause instanceof Error ? cause.name : typeof cause
       }`,
     );
+    if (objectKey && objectWritten) {
+      await deleteStoredExportObject(objectKey, `patient export ${exportId} failed attempt ${attempt}`);
+    }
     await patientsRepo.deleteExportChunks(exportId, attempt);
     await patientsRepo.markExportFailed(exportId, attempt, {
       failureCode: section ? 'SECTION_FAILED' : 'GENERATION_FAILED',
@@ -233,11 +291,16 @@ async function generateClaimedExport(
     generatedAt,
     expiresAt: new Date(generatedAt.getTime() + exportTtlMs()),
     sizeBytes: writer.totalBytes,
-    chunkCount: writer.chunkCount,
+    chunkCount: useObjectStorage ? null : writer.chunkCount,
+    bundleObjectKey: objectKey,
+    bundleContentType: useObjectStorage ? EXPORT_CONTENT_TYPE : null,
   });
   if (!published) {
     // Our claim was superseded (presumed dead and requeued). The newer
     // attempt owns the export; drop what we wrote.
+    if (objectKey) {
+      await deleteStoredExportObject(objectKey, `patient export ${exportId} superseded attempt ${attempt}`);
+    }
     await patientsRepo.deleteExportChunks(exportId, attempt);
     return 'processing';
   }
@@ -271,9 +334,15 @@ export async function recoverStaleExports(now = new Date()): Promise<{ requeued:
     if (job.attempt >= config.patientExport.maxAttempts) {
       if (await patientsRepo.markExportFailed(job.id, job.attempt, { failureCode: 'GENERATION_TIMEOUT', failedSection: null })) {
         failed += 1;
+        if (usesObjectStorage()) {
+          await deleteStoredExportObject(exportObjectKey(job.id, job.attempt), `stale export ${job.id} attempt ${job.attempt}`);
+        }
       }
     } else if (await patientsRepo.requeueStaleExport(job.id, job.attempt)) {
       requeued += 1;
+      if (usesObjectStorage()) {
+        await deleteStoredExportObject(exportObjectKey(job.id, job.attempt), `stale export ${job.id} attempt ${job.attempt}`);
+      }
     }
   }
   return { requeued, failed };
@@ -301,7 +370,12 @@ export async function expireExports(now = new Date()): Promise<{ expired: number
     if (ids.length === 0) break;
     let progressed = 0;
     for (const id of ids) {
-      if (await patientsRepo.expireExport(id, now)) progressed += 1;
+      const artifact = await patientsRepo.expireExport(id, now);
+      if (!artifact) continue;
+      progressed += 1;
+      if (artifact.bundleObjectKey) {
+        await deleteStoredExportObject(artifact.bundleObjectKey, `expired export ${id}`);
+      }
     }
     expired += progressed;
     if (ids.length < 100 || progressed === 0) break;

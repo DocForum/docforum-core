@@ -530,6 +530,134 @@ describe('AuditEvent foundation', () => {
     });
   });
 
+  describe('GET /admin/audit-events.csv (issue #512)', () => {
+    const csv = (query: Record<string, string | number>, token = admin.token) =>
+      request(app).get('/admin/audit-events.csv').query(query).set('Authorization', `Bearer ${token}`);
+    const from = '2026-12-01T00:00:00.000Z';
+    const to = '2026-12-02T00:00:00.000Z';
+
+    it('streams CSV with the documented header, filters and no metadata, and audits the export', async () => {
+      const knownId = `csv-known-${runId}`;
+      const meta = { secretishMeta: `metadata-only-${runId}` };
+      await prisma.auditEvent.create({
+        data: {
+          entityType: 'PaymentIntent',
+          entityId: knownId,
+          action: 'payment_intent.released',
+          fromState: 'escrowed',
+          toState: 'released',
+          actorUserId: admin.id,
+          actorRole: 'admin',
+          requestId: `csv-req-${runId}`,
+          metadata: meta,
+          createdAt: new Date('2026-12-01T12:00:00.000Z'),
+        },
+      });
+
+      const res = await csv({ from, to, entityType: 'PaymentIntent', entityId: knownId });
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe('text/csv; charset=utf-8');
+      expect(res.headers['content-disposition']).toMatch(/^attachment; filename="audit-events-\d{4}-\d{2}-\d{2}\.csv"$/);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+
+      const lines = res.text.split('\r\n').filter((line) => line.length > 0);
+      expect(lines[0]).toBe(
+        'occurredAt,entityType,entityId,action,fromState,toState,actorUserId,actorRole,requestId',
+      );
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toBe(
+        `2026-12-01T12:00:00.000Z,PaymentIntent,${knownId},payment_intent.released,escrowed,released,${admin.id},admin,csv-req-${runId}`,
+      );
+      expect(res.text).not.toContain('secretishMeta');
+      expect(res.text).not.toContain(`metadata-only-${runId}`);
+
+      // Filters narrow the result; a non-matching entity/actor gets only the header.
+      const other = await csv({ from, to, entityType: 'PaymentIntent', entityId: `missing-${runId}` });
+      expect(other.status).toBe(200);
+      expect(other.text).toBe('occurredAt,entityType,entityId,action,fromState,toState,actorUserId,actorRole,requestId\r\n');
+      const wrongActor = await csv({ from, to, entityId: knownId, actorUserId: 'nobody' });
+      expect(wrongActor.status).toBe(400); // entityId requires entityType
+
+      // The export itself is recorded as an audit event, after the CSV is built.
+      const exports = await prisma.auditEvent.findMany({
+        where: { entityType: 'AuditEvent', action: 'audit.exported', actorUserId: admin.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      const exported = exports.find(
+        (event) => (event.metadata as { entityId?: string } | null)?.entityId === knownId,
+      );
+      expect(exported).toBeTruthy();
+      expect(exported!.metadata).toMatchObject({ rangeFrom: from, rangeTo: to, entityType: 'PaymentIntent', entityId: knownId });
+    });
+
+    it('neutralizes spreadsheet formula cells', async () => {
+      const formulaId = '=HYPERLINK("http://evil","x")';
+      await prisma.auditEvent.create({
+        data: {
+          entityType: 'PaymentIntent',
+          entityId: formulaId,
+          action: 'payment_intent.funded',
+          fromState: 'created',
+          toState: 'escrowed',
+          actorUserId: '+actor',
+          actorRole: 'admin',
+          requestId: '@req',
+          createdAt: new Date('2026-12-01T13:00:00.000Z'),
+        },
+      });
+      const res = await csv({ from, to, entityType: 'PaymentIntent', actorUserId: '+actor' });
+      expect(res.status).toBe(200);
+      const dataLine = res.text.split('\r\n').filter((line) => line.length > 0)[1]!;
+      expect(dataLine).toContain(`'=HYPERLINK(""http://evil"",""x"")`);
+      expect(dataLine).toContain(`,'+actor,`);
+      expect(dataLine.endsWith(`,'@req`)).toBe(true);
+    });
+
+    it('pages through more than one keyset page without skipping or repeating rows', async () => {
+      const bulkId = `csv-bulk-${runId}`;
+      await prisma.auditEvent.createMany({
+        data: Array.from({ length: 501 }, (_, i) => ({
+          entityType: 'PaymentIntent',
+          entityId: bulkId,
+          action: 'payment_intent.funded',
+          fromState: 'created',
+          toState: 'escrowed',
+          requestId: `bulk-${i}`,
+          createdAt: new Date('2026-11-15T00:00:00.000Z'),
+        })),
+      });
+      const res = await csv({ from: '2026-11-15T00:00:00Z', to: '2026-11-16T00:00:00Z', entityType: 'PaymentIntent', entityId: bulkId });
+      expect(res.status).toBe(200);
+      const lines = res.text.split('\r\n').filter((line) => line.length > 0);
+      expect(lines).toHaveLength(502); // header + 501 rows across two keyset pages
+      const requestIds = lines.slice(1).map((line) => line.split(',')[8]);
+      expect(new Set(requestIds).size).toBe(501);
+    });
+
+    it('requires admin, a valid bounded range, and rejects cursor/limit/unknown params', async () => {
+      expect((await request(app).get('/admin/audit-events.csv').query({ from, to })).status).toBe(401);
+      expect((await csv({ from, to }, doctor.token)).status).toBe(403);
+      const invalid: Record<string, string | number>[] = [
+        {},
+        { from },
+        { to },
+        { from, to: from, limit: 10 },
+        { from, to: from, cursor: 'x' },
+        { from, to: from, unknown: 'x' },
+        { from: 'not-a-date', to },
+        { from: to, to: from },
+        { from: '2026-01-01T00:00:00Z', to: '2026-04-04T00:00:00Z' }, // 93 days > 92-day cap
+      ];
+      for (const query of invalid) {
+        const res = await csv(query);
+        expect(res.status, JSON.stringify(query)).toBe(400);
+      }
+      // Exactly 92 days is accepted.
+      expect((await csv({ from: '2026-01-01T00:00:00Z', to: '2026-04-03T00:00:00Z' })).status).toBe(200);
+    });
+  });
+
   it('keeps the existing booking guarantee: every booked slot has exactly one appointment', async () => {
     const booked = await prisma.availabilitySlot.findMany({ where: { doctorProfileId: doctor.profileId, status: 'booked' } });
     for (const slot of booked) expect(await prisma.appointment.count({ where: { availabilitySlotId: slot.id } })).toBe(1);
