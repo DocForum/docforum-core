@@ -11,6 +11,9 @@ authRouter.post('/signup', authController.signup);
 // issued by `POST /admin/invites` in the users module).
 authRouter.post('/signup-with-invite', authController.signupWithInvite);
 authRouter.post('/login', authController.login);
+// Phase 8, issue #509 — public password rules, built from the validator's
+// own constants.
+authRouter.get('/password-policy', authController.getPasswordPolicy);
 
 // Phase 8, issue #36 — TOTP two-factor authentication.
 // `/verify` is the second login step (the half-token is its credential).
@@ -21,6 +24,9 @@ authRouter.post('/2fa/setup', authenticateMfaEnrollmentOrAccess, authController.
 authRouter.post('/2fa/enable', authenticateMfaEnrollmentOrAccess, authController.enableTwoFactor);
 authRouter.post('/2fa/verify', authController.verifyTwoFactor);
 authRouter.get('/2fa/status', authenticate, authController.twoFactorStatus);
+// Phase 8, issue #508 — replace recovery codes with a fresh set; only a
+// current TOTP code is accepted (never a recovery code).
+authRouter.post('/2fa/recovery-codes', authenticate, authController.regenerateTwoFactorRecoveryCodes);
 authRouter.post('/2fa/disable', authenticate, authController.disableTwoFactor);
 
 // Phase 8, issue #34 — email verification.

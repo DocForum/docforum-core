@@ -5,6 +5,7 @@ const utcInstant = z.string().datetime({ offset: true }).transform((value) => ne
 export const metricsQuerySchema = z.object({
   from: utcInstant,
   to: utcInstant,
+  bucket: z.enum(['week', 'month']).optional(),
 }).superRefine(({ from, to }, context) => {
   // A failed string datetime check can leave the untransformed string in
   // the object while object-level refinements still run. Defer date checks

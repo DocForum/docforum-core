@@ -14,6 +14,16 @@ export function isCommonPassword(plain: string): boolean {
   return COMMON_PASSWORDS_SET.has(plain.toLowerCase());
 }
 
+/** Public password rules (Phase 8, issue #509) — built from the same
+ * constants and checks the validator uses, never the denylist itself. */
+export function getPasswordPolicy() {
+  return {
+    minLength: MIN_PASSWORD_LENGTH,
+    maxBytes: MAX_PASSWORD_BYTES,
+    rejectsCommonPasswords: true,
+  } as const;
+}
+
 export function validatePasswordStrength(plain: string): void {
   if (plain.length < MIN_PASSWORD_LENGTH) {
     throw new HttpError('PASSWORD_TOO_SHORT', `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
