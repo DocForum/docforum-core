@@ -434,15 +434,21 @@ export function claimTotpStep(userId: string, step: number): Promise<boolean> {
     .then((result) => result.count === 1);
 }
 
-export function replaceRecoveryCodes(userId: string, codeHashes: string[]) {
-  return prisma.$transaction(async (tx) => {
-    // Regenerating replaces the whole set: an old, remembered code must not
-    // keep working after a re-enrolment.
-    await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
-    await tx.twoFactorRecoveryCode.createMany({
-      data: codeHashes.map((codeHash) => ({ userId, codeHash })),
-    });
+export async function replaceRecoveryCodesInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  codeHashes: string[],
+): Promise<void> {
+  // Regenerating replaces the whole set: an old, remembered code must not
+  // keep working after a re-enrolment or regeneration.
+  await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
+  await tx.twoFactorRecoveryCode.createMany({
+    data: codeHashes.map((codeHash) => ({ userId, codeHash })),
   });
+}
+
+export function replaceRecoveryCodes(userId: string, codeHashes: string[]) {
+  return prisma.$transaction((tx) => replaceRecoveryCodesInTx(tx, userId, codeHashes));
 }
 
 /** Single-use: matched by (user, hash) and only while unused. Returns whether

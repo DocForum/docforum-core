@@ -109,7 +109,14 @@ export function deleteExportChunks(exportId: string, attempt?: number) {
 export async function markExportReady(
   exportId: string,
   attempt: number,
-  data: { generatedAt: Date; expiresAt: Date; sizeBytes: number; chunkCount: number },
+  data: {
+    generatedAt: Date;
+    expiresAt: Date;
+    sizeBytes: number;
+    chunkCount: number | null;
+    bundleObjectKey: string | null;
+    bundleContentType: string | null;
+  },
 ): Promise<boolean> {
   const result = await prisma.patientExport.updateMany({
     where: { id: exportId, status: 'processing', attempt },
@@ -180,18 +187,24 @@ export function findExpiredReadyExportIds(now: Date, limit: number) {
     .then((rows) => rows.map((row) => row.id));
 }
 
-/** ready -> expired and the artifact deleted, in one transaction. Only the
- * row's own chunks are touched; the metadata row stays (no patient data in
- * it) so a later status read answers "expired" rather than "not found". */
-export async function expireExport(exportId: string, now: Date): Promise<boolean> {
+/** ready -> expired and the Postgres chunk artifact deleted, in one
+ * transaction. Returns the object-storage key (if any) so the service can
+ * delete that too after the row is safely expired. The metadata row stays (no
+ * patient data in it) so a later status read answers "expired" rather than
+ * "not found". */
+export async function expireExport(
+  exportId: string,
+  now: Date,
+): Promise<{ bundleObjectKey: string | null } | null> {
   return prisma.$transaction(async (tx) => {
-    const result = await tx.patientExport.updateMany({
+    const rows = await tx.patientExport.updateManyAndReturn({
       where: { id: exportId, status: 'ready', expiresAt: { lte: now } },
       data: { status: 'expired' },
+      select: { bundleObjectKey: true },
     });
-    if (result.count !== 1) return false;
+    if (rows.length !== 1) return null;
     await tx.patientExportChunk.deleteMany({ where: { exportId } });
-    return true;
+    return { bundleObjectKey: rows[0]!.bundleObjectKey };
   });
 }
 

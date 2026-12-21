@@ -745,7 +745,7 @@ at refresh in the meantime.
 ```
 AuditEvent
   id, actor_user_id (nullable — null = system), actor_role (nullable Role)
-  entity_type ('Appointment' | 'DoctorProfile' | 'PaymentIntent' | 'Consultation' | 'Prescription' | 'LabOrder' | 'Referral'), entity_id
+  entity_type ('Appointment' | 'DoctorProfile' | 'PaymentIntent' | 'Consultation' | 'Prescription' | 'LabOrder' | 'Referral' | 'FulfillmentRecord' | 'AuditEvent'), entity_id
   action (dotted, e.g. 'appointment.booked'), from_state, to_state (nullable)
   request_id (X-Request-Id of the causing request), metadata (jsonb, nullable)
   created_at
@@ -812,7 +812,7 @@ PatientExport
   status (enum: pending|processing|ready|failed|expired)
   schema_version (nullable int — bundle format written), attempt (int, fencing token)
   started_at, generated_at, expires_at (nullable)
-  size_bytes, chunk_count (nullable — set on ready)
+  size_bytes, chunk_count (nullable — set on ready; null for object-storage bundles)
   failure_code, failed_section (nullable — machine-readable only, never an error message)
   created_at, updated_at
   # Every transition is a conditional UPDATE on the expected status (and
@@ -1129,7 +1129,7 @@ class of bug, and **new mutable-resource routes must follow it.**
 2. BullMQ/Redis job queue before there's a single job that needs it — fine to stub with a simple cron/interval check initially and introduce a real queue when reminder/expiry logic actually exists.
 3. Designing for horizontal service extraction (module boundary purity, §3) before there's a single reason to split — worth doing lightly (it's cheap discipline), but not worth extra ceremony (e.g., separate repos, separate CI, internal API versioning) yet.
 4. **Added 2026-10-17 (issue #40):** export bundles are stored as text chunks in Postgres (`PatientExportChunk`, §4.11), not in object storage as §2's file-storage row prescribes — no object-storage provider is integrated yet, and a filesystem store would break on Render's ephemeral disk and on any second instance. The chunks are read/written only by `patients/repositories`, are short-lived (`PATIENT_EXPORT_TTL_HOURS`, default 24) and are deleted by the cleanup job, so moving to S3 later swaps one storage seam rather than the design. Revisit when lab-result storage (Phase 5, issue #16) picks a provider.
-   **Update 2026-10-24 (issue #16):** the provider is picked (Amazon S3, `docs/adr/0018`) and `utils/object-storage.ts` exists. Export chunks deliberately stay in Postgres for now: moving them is a separate change, and this item stays open until it is made.
+   **Update 2026-10-24 (issue #16):** the provider is picked (Amazon S3, `docs/adr/0018`) and `utils/object-storage.ts` exists. Export chunks deliberately stay in Postgres for now: moving them is a separate change, and this item stays open until it is made. **Resolved 2026-12-21 (issue #514):** export bundles now go to object storage under a server-generated private key (`PatientExport.bundleObjectKey`/`bundleContentType`, §4.11) when a driver is configured, and the expiry cleanup deletes the stored object; Postgres chunks remain only as the `OBJECT_STORAGE_DRIVER=none` fallback.
 
 ## 7. Non-functional / cross-cutting
 
