@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import EmbeddedPostgres from 'embedded-postgres';
+import { MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH } from '../../src/modules/auth/services/password.js';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5488;
@@ -81,6 +82,20 @@ describe('POST /auth/password (Phase 8, issue #270)', () => {
       .post('/auth/password')
       .send({ currentPassword: initialPassword, newPassword: newValidPassword });
     expect(res.status).toBe(401);
+  });
+
+  it('publishes the password policy without auth and caches it briefly (Phase 8, issue #509)', async () => {
+    const res = await request(app).get('/auth/password-policy');
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(res.body).toEqual({
+      minLength: MIN_PASSWORD_LENGTH,
+      maxBytes: MAX_PASSWORD_BYTES,
+      rejectsCommonPasswords: true,
+    });
+    expect(res.body.minLength).toBe(8);
+    expect(res.body.maxBytes).toBe(72);
+    expect(JSON.stringify(res.body)).not.toContain('password');
   });
 
   it('rejects requests with incorrect currentPassword with 401', async () => {

@@ -23,6 +23,7 @@ export * from './notificationFanout';
 export * from './objectStorage';
 export { notifications } from './notifications';
 export * from './orders';
+export * from './outbox';
 export * from './passwordReset';
 export * from './patientExport';
 export * from './patients';
