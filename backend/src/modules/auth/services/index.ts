@@ -55,6 +55,7 @@ export {
   disable as disableTwoFactor,
   enable as enableTwoFactor,
   getTwoFactorStatus,
+  regenerateRecoveryCodes as regenerateTwoFactorRecoveryCodes,
   startSetup as startTwoFactorSetup,
 } from './two-factor';
 export type { TwoFactorEnrolment, TwoFactorSetup, TwoFactorStatus } from './two-factor';
@@ -89,6 +90,7 @@ export {
 // path in the facilities module hashes the initial password through this
 // service surface rather than depending on bcrypt directly.
 export {
+  getPasswordPolicy,
   hashPassword,
   verifyPassword,
   validatePasswordStrength,

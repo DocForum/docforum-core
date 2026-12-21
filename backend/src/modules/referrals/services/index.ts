@@ -15,6 +15,7 @@ import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
 import type { Prisma, ReferralStatus, ReferralDeclineReason } from '@prisma/client';
 import * as referralsRepo from '../repositories';
+import * as notificationsService from '../../notifications/services';
 import * as appointmentsService from '../../appointments/services';
 import * as auditService from '../../audit/services';
 import * as doctorsService from '../../doctors/services';
@@ -672,6 +673,9 @@ export async function applyAppointmentOutcome(
     await referralsRepo.updateReferralConditional(db, stillAccepted, {
       status: 'pending',
       resultingAppointmentId: null,
+      // Issue #534: a fresh pending period starts, so it earns its own
+      // reminder — and a stale timestamp would otherwise suppress it.
+      expiryReminderSentAt: null,
     });
     return;
   }
@@ -702,6 +706,7 @@ export async function applyAppointmentOutcome(
       status: 'pending',
       noShowCount,
       resultingAppointmentId: null,
+      expiryReminderSentAt: null,
     });
   }
 }
@@ -798,6 +803,35 @@ export async function expireStaleReferrals(now: Date = new Date()): Promise<{ ex
   const cutoff = pendingReferralSweepCutoff(now);
   const result = await referralsRepo.expireStalePendingReferrals(prisma, cutoff, now);
   return { expired: result.count };
+}
+
+/**
+ * Issue #534: reminds the referring doctor once, shortly before a pending
+ * referral's TTL deadline. The reminder window is the same cutoff shape as
+ * the expiry sweep above, just `expiryReminderDays` shallower, so a referral
+ * always clears this before it clears `expireStaleReferrals` — never after.
+ *
+ * The conditional UPDATE is the guard against a double reminder: it only
+ * matches a referral still `pending` with no `expiryReminderSentAt` yet, so
+ * of two overlapping job runs racing the same candidate exactly one marks
+ * it and goes on to notify — the loser's update matches zero rows and skips
+ * straight past it. The notification itself goes through this module's own
+ * service boundary (never the other module's repository), which is why it
+ * runs after the mark rather than inside the same statement.
+ */
+export async function sendExpiryReminders(now: Date = new Date()): Promise<{ reminded: number }> {
+  const reminderDelayMs = config.referrals.expiryReminderDays * 24 * 60 * 60 * 1000;
+  const reminderCutoff = new Date(now.getTime() - (pendingReferralExpiryDelayMs() - reminderDelayMs));
+  const candidates = await referralsRepo.listReferralsNeedingExpiryReminder(prisma, reminderCutoff);
+
+  let reminded = 0;
+  for (const candidate of candidates) {
+    const marked = await referralsRepo.markExpiryReminderSent(prisma, candidate.id, now);
+    if (marked.count === 0) continue;
+    await notificationsService.notify(candidate.referringDoctor.userId, 'referral_updated', { referralId: candidate.id });
+    reminded += 1;
+  }
+  return { reminded };
 }
 
 // ---------------------------------------------------------------------------

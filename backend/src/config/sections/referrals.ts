@@ -7,4 +7,9 @@ import { positiveNumber } from '../helpers';
 export const referrals = {
   pendingTtlDays: positiveNumber(process.env.REFERRAL_PENDING_TTL_DAYS, 14),
   expirySweepIntervalSeconds: positiveNumber(process.env.REFERRAL_EXPIRY_SWEEP_INTERVAL_SECONDS, 60 * 60),
+  // Issue #534: how many days before a pending referral's TTL deadline to
+  // send the referring doctor a single reminder. Must stay below
+  // pendingTtlDays — a reminder window that reaches past the deadline would
+  // never fire before the sweep expires the referral instead.
+  expiryReminderDays: positiveNumber(process.env.REFERRAL_EXPIRY_REMINDER_DAYS, 3),
 } as const;

@@ -2,7 +2,7 @@
   "name": "docforum-core-backend",
   "version": "0.0.0",
   "private": true,
-  "description": "DocForum backend \u2014 modular monolith. See ARCHITECTURE.md.",
+  "description": "DocForum backend — modular monolith. See ARCHITECTURE.md.",
   "engines": {
     "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
   },
@@ -21,7 +21,7 @@
     "new:module": "node scripts/new-module.mjs",
     "docs:access-matrix": "tsx scripts/gen-access-matrix.ts",
     "docs:access-matrix:check": "tsx scripts/gen-access-matrix.ts --check",
-    "test:properties": "vitest run tests/unit/availability-slots.property.test.ts tests/unit/state-machines.property.test.ts",
+    "test:properties": "vitest run tests/unit/availability-slots.property.test.ts tests/unit/state-machines.property.test.ts tests/unit/stroops.property.test.ts",
     "audit:prod": "node scripts/audit-gate.mjs",
     "i18n:check": "node scripts/check-i18n-catalogues.mjs",
     "errors:catalogue": "tsx scripts/gen-error-catalogue.ts",
@@ -82,5 +82,12 @@
     "vitest": "^4.1.11",
     "@stryker-mutator/core": "^9.2.0",
     "@stryker-mutator/vitest-runner": "^9.2.0"
+  },
+  "allowScripts": {
+    "@embedded-postgres/windows-x64@18.4.0-beta.17": true,
+    "@prisma/engines@7.10.1": true,
+    "prisma@7.10.1": true,
+    "protobufjs@7.6.6": true,
+    "esbuild@0.25.12": true
   }
 }
