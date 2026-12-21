@@ -404,11 +404,11 @@ export interface PaymentHistoryFilters {
   limit: number;
 }
 
-function encodePaymentCursor(payment: { createdAt: Date; id: string }): string {
+export function encodePaymentCursor(payment: { createdAt: Date; id: string }): string {
   return Buffer.from(`${payment.createdAt.toISOString()}|${payment.id}`, 'utf8').toString('base64url');
 }
 
-function decodePaymentCursor(cursor: string): { createdAt: Date; id: string } {
+export function decodePaymentCursor(cursor: string): { createdAt: Date; id: string } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const separator = raw.indexOf('|');
   const createdAt = new Date(raw.slice(0, separator));

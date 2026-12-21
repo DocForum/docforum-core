@@ -523,11 +523,11 @@ export async function listCreated(userId: string) {
 
 const DEFAULT_INCOMING_REFERRAL_STATUSES: ReferralStatus[] = ['pending', 'accepted'];
 
-function encodeIncomingCursor(row: { createdAt: Date; id: string }): string {
+export function encodeIncomingCursor(row: { createdAt: Date; id: string }): string {
   return Buffer.from(`${row.createdAt.toISOString()}|${row.id}`, 'utf8').toString('base64url');
 }
 
-function decodeIncomingCursor(cursor: string): { createdAt: Date; id: string } {
+export function decodeIncomingCursor(cursor: string): { createdAt: Date; id: string } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const separator = raw.indexOf('|');
   const createdAt = new Date(raw.slice(0, separator));

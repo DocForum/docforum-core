@@ -62,10 +62,11 @@ model DoctorCalendarFeed {
 }
 
 model Specialty {
-  id        String  @id @default(uuid())
-  name      String  @unique
-  slug      String  @unique
-  isRetired Boolean @default(false)
+  id           String  @id @default(uuid())
+  name         String  @unique
+  slug         String  @unique
+  translations Json?
+  isRetired    Boolean @default(false)
 
   doctors         DoctorSpecialty[]
   waitlistEntries WaitlistEntry[]
@@ -86,10 +87,11 @@ model Specialty {
 // ranked by the strongest mapped specialty they hold, which is why the
 // service orders by weight before id (see doctors/repositories).
 model Symptom {
-  id        String   @id @default(uuid())
-  name      String   @unique
-  slug      String   @unique
-  isRetired Boolean  @default(false)
+  id           String   @id @default(uuid())
+  name         String   @unique
+  slug         String   @unique
+  translations Json?
+  isRetired    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
