@@ -71,6 +71,15 @@ npx prisma migrate dev
 npm run dev
 ```
 
+## Reset the local database
+
+To drop and recreate the local database, apply every migration and run the
+synthetic seed, run `npm run db:reset` in `backend/` (with `DEMO_SEED_PASSWORD`
+set to at least 12 characters). The script refuses unless the `DATABASE_URL`
+host is `localhost`, `127.0.0.1` or the Compose `postgres` service, and never
+runs with `NODE_ENV=production`. It prints the seeded synthetic demo logins
+at the end.
+
 ## Production safety: migrations are local-only
 
 The automatic migration is confined to this local Compose file. The production
