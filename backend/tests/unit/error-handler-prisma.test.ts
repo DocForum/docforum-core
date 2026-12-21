@@ -7,9 +7,9 @@ import type { Request, Response } from 'express';
 import { errorHandler, PRISMA_CLIENT_ERRORS } from '../../src/middleware/error-handler';
 import { ERROR_CATALOGUE } from '../../src/error-catalogue';
 
-function run(err: unknown) {
+function run(err: unknown, headers: Record<string, string> = {}) {
   const log = { warn: vi.fn(), error: vi.fn() };
-  const req = { headers: {}, log } as unknown as Request;
+  const req = { headers, log } as unknown as Request;
   const res = { status: vi.fn(), json: vi.fn() };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
@@ -55,6 +55,24 @@ describe('errorHandler Prisma mapping', () => {
     expect(status).toBe(500);
     expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.' });
     expect(log.error).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['P2002', 409, 'DUPLICATE_RECORD', 'Un enregistrement avec cette valeur existe déjà.'],
+    ['P2003', 422, 'INVALID_REFERENCE', "La demande fait référence à un enregistrement qui n'existe pas ou qui est encore utilisé."],
+    ['P2025', 404, 'NOT_FOUND', 'Enregistrement introuvable.'],
+  ])('localises %s for a French client', (code, status, errorCode, message) => {
+    const { status: sent, body } = run(prismaError(code, {}), { 'accept-language': 'fr' });
+    expect(sent).toBe(status);
+    expect(body).toEqual({ code: errorCode, message });
+    expect(JSON.stringify(body)).not.toMatch(LEAKS);
+  });
+
+  it('localises the generic internal error for a French client', () => {
+    const { status, body } = run(new Error('secret internal detail'), { 'accept-language': 'fr' });
+    expect(status).toBe(500);
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Erreur interne du serveur.' });
+    expect(JSON.stringify(body)).not.toContain('secret internal detail');
   });
 
   it('still answers 500 for an unknown Prisma request error', () => {
