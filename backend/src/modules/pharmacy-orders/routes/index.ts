@@ -24,6 +24,16 @@ pharmacyOrdersRouter.post(
 // may read a fulfillment record by id (issue #323).
 pharmacyOrdersRouter.get('/fulfillments/:id', authenticate, pharmacyOrdersController.getFulfillment);
 
+// Patient (or active guardian) confirms receipt of a fulfilled record
+// (issue #515, ADR 0019 Phase B part 1).
+pharmacyOrdersRouter.post(
+  '/fulfillments/:id/confirm-receipt',
+  apiRateLimit,
+  authenticate,
+  requireRole('patient'),
+  pharmacyOrdersController.confirmFulfillmentReceipt,
+);
+
 // Patient (or admin) lists all fulfillment records for one of their orders
 // (issue #323). orderType query param is required.
 pharmacyOrdersRouter.get(

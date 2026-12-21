@@ -1,0 +1,5 @@
+---
+file: ARCHITECTURE.md
+section: 4.7 Fulfillment (facility-side)
+---
+**Receipt confirmation (issue #515, ADR 0019 Phase B part 1):** `FulfillmentRecord` gains `confirmed_at` (nullable). A fulfilled record is confirmed once by the order's patient or active guardian through `POST /pharmacy-orders/fulfillments/:id/confirm-receipt`, implemented as a conditional UPDATE (`status = 'fulfilled' AND confirmed_at IS NULL`) inside the confirmation window (`ORDER_CONFIRMATION_WINDOW_HOURS`, using `updated_at` as the fulfilment timestamp). A repeat is `409 FULFILLMENT_ALREADY_CONFIRMED`, an unfulfilled record is `409 FULFILLMENT_NOT_FULFILLED`, and a record past the window is `409 FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED`. The same transaction writes a `FulfillmentRecord` audit event (`fulfillment.receipt_confirmed`, `fulfilled` → `confirmed`, metadata `confirmationSource: 'patient'`). The order-expiry job auto-confirms expired records with `confirmationSource: 'timeout'` and a system actor. The legacy `Order` confirm routes are untouched.
