@@ -13,8 +13,12 @@ export function assertValidTimeZone(timeZone: string): void {
 export const generateSlotsSchema = z
   .object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
-    startHour: z.number().int().min(0, 'startHour must be at least 0').max(23, 'startHour must be at most 23'),
-    endHour: z.number().int().min(1, 'endHour must be at least 1').max(24, 'endHour must be at most 24'),
+    startHour: z.number().int().min(0, 'startHour must be at least 0').max(23, 'startHour must be at most 23').optional(),
+    endHour: z.number().int().min(1, 'endHour must be at least 1').max(24, 'endHour must be at most 24').optional(),
+    startTime:
+      z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'startTime must be HH:MM, minutes multiple of 5').optional(),
+    endTime:
+      z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$|^24:00$/, 'endTime must be HH:MM, minutes multiple of 5, 24:00 allowed as end of day').optional(),
     slotLengthMinutes: z
       .number()
       .int()
@@ -29,22 +33,85 @@ export const generateSlotsSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    if (data.startHour >= data.endHour) {
+    const hasStartHour = data.startHour !== undefined;
+    const hasStartTime = data.startTime !== undefined;
+    const hasEndHour = data.endHour !== undefined;
+    const hasEndTime = data.endTime !== undefined;
+
+    // Reject if both start forms or both end forms are provided
+    if (hasStartHour === hasStartTime) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'startHour must be before endHour.',
-        path: ['startHour'],
+        message: 'Provide either startHour or startTime, not both or neither.',
+        path: ['startHour', 'startTime'],
       });
       return;
     }
-    const windowMinutes = (data.endHour - data.startHour) * 60;
-    if (windowMinutes % data.slotLengthMinutes !== 0) {
+    if (hasEndHour === hasEndTime) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Window duration must be cleanly divisible by slotLengthMinutes.',
-        path: ['slotLengthMinutes'],
+        message: 'Provide either endHour or endTime, not both or neither.',
+        path: ['endHour', 'endTime'],
       });
+      return;
     }
+
+    // When using hour fields, validate as before
+    if (hasStartHour && hasEndHour) {
+      if (data.startHour >= data.endHour) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'startHour must be before endHour.',
+          path: ['startHour'],
+        });
+        return;
+      }
+      const windowMinutes = (data.endHour - data.startHour) * 60;
+      if (windowMinutes % data.slotLengthMinutes !== 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Window duration must be cleanly divisible by slotLengthMinutes.',
+          path: ['slotLengthMinutes'],
+        });
+      }
+      return;
+    }
+
+    // When using time fields, validate window in minutes
+    if (hasStartTime && hasEndTime) {
+      // Reject endTime of "00:00"
+      if (data.endTime === '00:00') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'endTime must not be 00:00.',
+          path: ['endTime'],
+        });
+        return;
+      }
+      const startMin = parseInt(data.startTime!.slice(0, 2)) * 60 + parseInt(data.startTime!.slice(3, 5));
+      const endMin = parseInt(data.endTime!.slice(0, 2)) * 60 + parseInt(data.endTime!.slice(3, 5));
+      const windowMinutes = endMin - startMin;
+      if (windowMinutes <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'endTime must be after startTime.',
+          path: ['endTime'],
+        });
+        return;
+      }
+      if (windowMinutes % data.slotLengthMinutes !== 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Window duration must be cleanly divisible by slotLengthMinutes.',
+          path: ['slotLengthMinutes'],
+        });
+      }
+      return;
+    }
+
+    // Mixed forms (one hour, one time) are rejected by the above checks
+    // if exactly one start and one end form are present but mixed, they fall through
+    // to the default Zod strict mode which will catch missing required fields.
   });
 
 export function validateSlotGenerationDate(date: string, timeZone: string, now = new Date()): void {

@@ -115,6 +115,35 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
     expect(okRes.body.created).toBe(6);
   });
 
+  it('accepts HH:MM start and end times for slot generation (issue #492)', async () => {
+    const doctor = await fixtures.makeDoctor(app, prisma, emailedTokens, runId);
+
+    // Generate slots for a half-hour window: 08:30-12:30
+    const halfDayRes = await request(app)
+      .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
+      .set('Authorization', `Bearer ${doctor.accessToken}`)
+      .send({
+        date: slotDay,
+        startTime: '08:30',
+        endTime: '12:30',
+        slotLengthMinutes: 30,
+      });
+    expect(halfDayRes.status).toBe(201);
+    expect(halfDayRes.body.created).toBe(8);
+
+    // Verify the generated slots cover the 08:30-12:30 window
+    const slotsRes = await request(app)
+      .get(`/availability/doctors/${doctor.profileId}/slots`)
+      .query({
+        from: `${slotDay}T00:00:00.000Z`,
+        to: `${slotDay}T23:59:59.000Z`,
+      });
+    expect(slotsRes.body.length).toBe(8);
+    // Check slots start at 08:30 and end at 12:30
+    expect(slotsRes.body[0].startTime).toContain('T08:30:00');
+    expect(slotsRes.body[7].endTime).toContain('T12:30:00');
+  });
+
   it('filters open slots by date range and clamps past from (issue #289)', async () => {
     const doctor = await fixtures.makeDoctor(app, prisma, emailedTokens, runId);
 

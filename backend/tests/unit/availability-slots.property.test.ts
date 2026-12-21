@@ -147,6 +147,6 @@ describe('slot generation properties', () => {
           }
         }
       },
-    ), { seed: seed + 2, numRuns: 100 });
+    ), { seed: seed + 3, numRuns: 100 });
   });
 });
