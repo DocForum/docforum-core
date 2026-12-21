@@ -150,6 +150,7 @@ async function main() {
   await copyLocal('ARCHITECTURE.md', 'architecture/overview.md');
   await copyLocal('ARCHITECTURE_ESSENTIALS.md', 'architecture/essentials.md');
   await copyLocal('ROADMAP.md', 'roadmap/core.md');
+  await copyLocal('docs/glossary.md', 'glossary.md');
   await syncOpenApiAndApiPages();
   await copyLocal('docs/adr/0001-modular-monolith.md', 'architecture/adr/0001-modular-monolith.md');
   await copyLocal(
