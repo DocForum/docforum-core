@@ -96,4 +96,22 @@ describe('image metadata stripping', () => {
     const pdf = Buffer.from('%PDF-1.7\nbody');
     expect(stripImageMetadata(pdf, 'application/pdf')).toEqual(pdf);
   });
+
+  it('keeps a truncated JPEG header that ends on its third magic byte (regression, issue #531)', () => {
+    // Fuzzing found that a 3-byte `FF D8 FF` header lost its trailing byte in
+    // stripJpegMetadata, so the output no longer sniffed as image/jpeg.
+    const input = Buffer.from([0xff, 0xd8, 0xff]);
+    const output = stripImageMetadata(input, 'image/jpeg');
+    expect(output).toEqual(input);
+    expect(sniffAttachmentContentType(output)).toBe('image/jpeg');
+  });
+
+  it('does not duplicate the tail of a truncated PNG chunk (regression, issue #531)', () => {
+    // Fuzzing found that a PNG cut off right after a chunk's length/type
+    // header was copied twice, growing the buffer past its input size.
+    const input = pngWithChunks().subarray(0, 16);
+    const output = stripImageMetadata(input, 'image/png');
+    expect(output.length).toBeLessThanOrEqual(input.length);
+    expect(output).toEqual(input);
+  });
 });
