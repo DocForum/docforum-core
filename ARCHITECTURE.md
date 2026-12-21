@@ -25,7 +25,7 @@ See `PRD.md` for product scope and `ARCHITECTURE_ESSENTIALS.md` for the quick-re
 | Backend framework | Express 5 — **decided 2026-09-14**, resolving the "(or Fastify)" either/or | Minimal, unopinionated, matches "modular monolith" — avoid a heavy framework that fights the module boundaries. Express 5's native async-handler error forwarding (rejected promises reach the error middleware without a manual wrapper) was a real factor, not just familiarity. |
 | Request validation | Zod | Not originally listed here — added alongside Phase 1's real request bodies. Schemas live per-module (`modules/*/validation.ts`), thrown `ZodError`s are caught centrally by `middleware/error-handler.ts`. |
 | Password hashing | bcryptjs | Pure-JS, not a native bcrypt binding — one less native build dependency for a repo with no other native deps yet. |
-| Database | PostgreSQL | Relational integrity is critical (bookings, orders, referrals all have strict FK/state constraints); JSONB available for the flexible parts (intake payload). |
+| Database | PostgreSQL — **major version 18** everywhere (local Compose, CI's embedded-Postgres test suite, k6 load tests and the backup restore drill — issue #486); update all four together if this ever changes | Relational integrity is critical (bookings, orders, referrals all have strict FK/state constraints); JSONB available for the flexible parts (intake payload). |
 | ORM / schema | Prisma 7, with the `@prisma/adapter-pg` (node-postgres) driver adapter — **upgraded 2026-10-16 to clear a high-severity advisory; see `docs/adr/0006`** | Schema-as-code, migrations, keeps `backend/prisma/schema.prisma` as the single source of truth for data models (mirrors §4 below). Two v7 facts that constrain where code goes: (a) there is no Rust query engine any more, so the client must be constructed with a driver adapter (`src/db/prisma-client.ts`) — bare `new PrismaClient()` throws; (b) the CLI's datasource URL lives in `backend/prisma.config.ts`, not in the schema's `datasource` block. The `prisma-client-js` generator is retained deliberately, so the client still generates into `node_modules/@prisma/client` and this backend stays CommonJS (see §3 note on `@docforum/escrow-sdk` being ESM-only). Requires Node >= 20.19. |
 | Auth | JWT access + refresh tokens, role claims (`patient` \| `doctor` \| `facility` \| `admin`) | Simple, stateless for API scaling; refresh rotation for security. |
 | Frontend | React + TypeScript, Vite | Fast dev loop, standard choice, no framework lock-in beyond React. |
@@ -745,7 +745,7 @@ at refresh in the meantime.
 ```
 AuditEvent
   id, actor_user_id (nullable — null = system), actor_role (nullable Role)
-  entity_type ('Appointment' | 'DoctorProfile' | 'PaymentIntent' | 'Consultation' | 'Prescription' | 'LabOrder' | 'Referral'), entity_id
+  entity_type ('Appointment' | 'DoctorProfile' | 'PaymentIntent' | 'Consultation' | 'Prescription' | 'LabOrder' | 'Referral' | 'FulfillmentRecord' | 'AuditEvent'), entity_id
   action (dotted, e.g. 'appointment.booked'), from_state, to_state (nullable)
   request_id (X-Request-Id of the causing request), metadata (jsonb, nullable)
   created_at
@@ -812,7 +812,7 @@ PatientExport
   status (enum: pending|processing|ready|failed|expired)
   schema_version (nullable int — bundle format written), attempt (int, fencing token)
   started_at, generated_at, expires_at (nullable)
-  size_bytes, chunk_count (nullable — set on ready)
+  size_bytes, chunk_count (nullable — set on ready; null for object-storage bundles)
   failure_code, failed_section (nullable — machine-readable only, never an error message)
   created_at, updated_at
   # Every transition is a conditional UPDATE on the expected status (and
@@ -1129,7 +1129,7 @@ class of bug, and **new mutable-resource routes must follow it.**
 2. BullMQ/Redis job queue before there's a single job that needs it — fine to stub with a simple cron/interval check initially and introduce a real queue when reminder/expiry logic actually exists.
 3. Designing for horizontal service extraction (module boundary purity, §3) before there's a single reason to split — worth doing lightly (it's cheap discipline), but not worth extra ceremony (e.g., separate repos, separate CI, internal API versioning) yet.
 4. **Added 2026-10-17 (issue #40):** export bundles are stored as text chunks in Postgres (`PatientExportChunk`, §4.11), not in object storage as §2's file-storage row prescribes — no object-storage provider is integrated yet, and a filesystem store would break on Render's ephemeral disk and on any second instance. The chunks are read/written only by `patients/repositories`, are short-lived (`PATIENT_EXPORT_TTL_HOURS`, default 24) and are deleted by the cleanup job, so moving to S3 later swaps one storage seam rather than the design. Revisit when lab-result storage (Phase 5, issue #16) picks a provider.
-   **Update 2026-10-24 (issue #16):** the provider is picked (Amazon S3, `docs/adr/0018`) and `utils/object-storage.ts` exists. Export chunks deliberately stay in Postgres for now: moving them is a separate change, and this item stays open until it is made.
+   **Update 2026-10-24 (issue #16):** the provider is picked (Amazon S3, `docs/adr/0018`) and `utils/object-storage.ts` exists. Export chunks deliberately stay in Postgres for now: moving them is a separate change, and this item stays open until it is made. **Resolved 2026-12-21 (issue #514):** export bundles now go to object storage under a server-generated private key (`PatientExport.bundleObjectKey`/`bundleContentType`, §4.11) when a driver is configured, and the expiry cleanup deletes the stored object; Postgres chunks remain only as the `OBJECT_STORAGE_DRIVER=none` fallback.
 
 ## 7. Non-functional / cross-cutting
 

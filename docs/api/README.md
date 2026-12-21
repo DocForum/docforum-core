@@ -7,7 +7,7 @@ change an endpoint, edit its row in place, or add new rows through a
 `docs.d/` fragment under that module's heading (`docs.d/README.md`), and
 leave the rest of the file alone.
 
-Base URL: `http://localhost:4000` locally (`PORT` in `.env`). No OpenAPI spec yet — TBD, tracked informally, not blocking Phase 1.
+Base URL: `http://localhost:4000` locally (`PORT` in `.env`). A machine-readable OpenAPI 3.1 spec is generated and committed — see the "OpenAPI specification" section below.
 
 Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found." }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Issue #332.
 
@@ -356,7 +356,7 @@ are carried as `BigInt` end to end. A facility with no published price is
 
 | Method & path | Auth | Body / query | Notes |
 |---|---|---|---|
-| `GET /facilities/eligible` | none | query: `type` (`lab`\|`pharmacy`) **or** `capabilityType` (`lab_test`\|`medication_dispense`) — one of the two required; plus `detail?`, `near=lat,lng`, `radiusKm?`, `limit?` (1–200, default 50), `catalogItemCode?`, `asset?` (default `native`), `at?` (ISO-8601) | Qualified facilities, each with the price in force at `at` (default now) for `catalogItemCode`, optionally sorted ascending by straight-line distance from `near` (Phase 5 issue #74 — indexed bounding box + in-SQL haversine, default radius 50 km when `near` is given without `radiusKm`). Shape: `{ facilities: [{ facilityId, name, type, address, distanceKm, priceOnRequest, price: { amountStroops, effectiveFrom } \| null }] }`. `price: null` + `priceOnRequest: true` is the documented "price on request" state; `distanceKm` is null when no `near` was given or the facility registered no coordinates — such facilities are **never dropped**, they sort last. Public: patients compare prices before signing in. Capability matching (issue #14, PRD FR-13) is unchanged and still **fail closed** — only facilities of `type` holding the matching `FacilityCapability` are listed, and a query with neither `type` nor `capabilityType` is a `400` (no unqualified directory). `radiusKm` without `near` → 400. **The patient's `near` point is never stored or logged** — it reaches SQL only as a bind parameter, and the response carries per-facility distances, never the query point. |
+| `GET /facilities/eligible` | none | query: `type` (`lab`\|`pharmacy`) **or** `capabilityType` (`lab_test`\|`medication_dispense`) — one of the two required; plus `detail?`, `near=lat,lng`, `radiusKm?`, `openNow?` (`true` limits to facilities confirmed open at `at` in their own time zone; facilities with no hours are excluded only when `openNow=true`), `limit?` (1–200, default 50), `catalogItemCode?`, `asset?` (default `native`), `at?` (ISO-8601) | Qualified facilities, each with the price in force at `at` (default now) for `catalogItemCode`, optionally sorted ascending by straight-line distance from `near` (Phase 5 issue #74 — indexed bounding box + in-SQL haversine, default radius 50 km when `near` is given without `radiusKm`). Shape: `{ facilities: [{ facilityId, name, type, address, distanceKm, openingHours, timeZone, priceOnRequest, price: { amountStroops, effectiveFrom } \| null }] }` (issue #520 adds `openingHours` and IANA `timeZone`; `openingHours: null` is "hours unknown"). `price: null` + `priceOnRequest: true` is the documented "price on request" state; `distanceKm` is null when no `near` was given or the facility registered no coordinates — such facilities are **never dropped**, they sort last. Public: patients compare prices before signing in. Capability matching (issue #14, PRD FR-13) is unchanged and still **fail closed** — only facilities of `type` holding the matching `FacilityCapability` are listed, and a query with neither `type` nor `capabilityType` is a `400` (no unqualified directory). `radiusKm` without `near` → 400. **The patient's `near` point is never stored or logged** — it reaches SQL only as a bind parameter, and the response carries per-facility distances, never the query point. |
 | `GET /facilities/:facilityId/prices` | none | query: `catalogItemCode?`, `asset?` | The facility's full price history, newest first: `{ prices: [{ id, facilityId, catalogItemCode, asset, amountStroops, effectiveFrom, createdAt }] }`. Public. |
 | `GET /facilities/me/prices` | facility | query: `catalogItemCode?`, `asset?` | Same shape, scoped to the caller's own facility profile (resolved from the access token, so there is no client-supplied id to forge). |
 | `POST /facilities/me/prices` | facility (verified email) | `{ catalogItemCode, amount, asset?, effectiveFrom? }` | Publishes a new version. `amount` is a positive integer string of smallest units (decimals/exponents rejected); `asset` defaults to `native`; `effectiveFrom` defaults to now and may be in the future to schedule a price. `201` with the created version. `409` if that item/asset already has a version with the exact same `effectiveFrom`; `403` for a facility that isn't the caller's. Writes a `FacilityPrice` audit event (`facility_price.created`) in the same transaction. |
@@ -558,7 +558,7 @@ guardian/admin revocation is a follow-up).
 |---|---|---|
 | `POST /patients/me/export` | patient | Starts an export of the **caller's own** data. `202` with the export status object and a `Location: /patients/me/export/:id` header. If one is already `pending`/`processing`, returns that one instead of queuing a second. No body is read — there is no way to name another patient. |
 | `GET /patients/me/export/:id` | patient (owner) | Status object (below). `404` for an id that isn't the caller's — the same response as one that doesn't exist. |
-| `GET /patients/me/export/:id/download` | patient (owner) | Streams the bundle as `application/json` (`Content-Disposition: attachment`, `Cache-Control: no-store`). `409 EXPORT_NOT_READY` while pending/processing/failed; `410 EXPORT_EXPIRED` at or after `expiresAt`, even before the cleanup job has run. |
+| `GET /patients/me/export/:id/download` | patient (owner) | Streams the bundle as `application/json` (`Content-Disposition: attachment`, `Cache-Control: no-store`), from object storage when configured or the Postgres chunk fallback when `OBJECT_STORAGE_DRIVER=none` (issue #514; the object key is never exposed). `409 EXPORT_NOT_READY` while pending/processing/failed; `410 EXPORT_EXPIRED` at or after `expiresAt`, even before the cleanup job has run. |
 
 Doctors and admins get `403` on all three — there is no on-behalf-of export.
 
@@ -721,10 +721,10 @@ Evaluation: off if `enabled` is false; on if the user id is in `allowUserIds`; o
 
 ## Not yet implemented
 
-`patients` and `prescriptions` have no routes yet — Phase 2
-(intake) and 4 (orders), see `ROADMAP.md`. Facility price lists themselves shipped
-with issue #127 (`/facilities`, above); the remaining facility-admin surface
-is still pending.
+Facility price lists themselves shipped with issue #127 (`/facilities`,
+above); the remaining facility-admin surface is still pending. `patients`
+and `prescriptions` now have routes — see the Patients section above and
+Prescriptions below.
 
 ## Escrow chain events (/admin/payments/escrow-events)
 
@@ -734,4 +734,4 @@ Pagination (issue #327): events are ordered newest first (`detectedAt` desc, the
 
 ## OpenAPI specification
 
-A machine-readable OpenAPI 3 specification is available at [`backend/openapi.json`](../../backend/openapi.json). The TypeScript types and client are generated from this spec via [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs) into the `@docforum/api-client` package (`packages/api-client/`).
+A machine-readable OpenAPI 3.1 specification is available at [`backend/openapi.json`](../../backend/openapi.json), regenerated and checked for drift in CI by [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs). That script only builds `backend/openapi.json` itself — it does not generate anything into `packages/api-client/`. The `@docforum/api-client` package's types (`packages/api-client/src/types.ts`) and client (`packages/api-client/src/client.ts`) are hand-maintained today and must be kept in sync with the spec by hand when an endpoint changes.

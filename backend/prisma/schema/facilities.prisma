@@ -12,21 +12,26 @@ enum CapabilityType {
 }
 
 model FacilityProfile {
-  id        String       @id @default(uuid())
-  version   Int          @default(1)
-  userId    String       @unique
-  name      String
-  type      FacilityType
+  id           String       @id @default(uuid())
+  version      Int          @default(1)
+  userId       String       @unique
+  name         String
+  type         FacilityType
   // Phase 5 (issue #74): physical location so patients can find the
   // nearest qualified facility (PRD FR-13). All three nullable on
   // purpose — a facility that hasn't filled them in still appears in
   // eligible-facility queries, just sorted last (see
   // facilities/repositories).
-  address   String?
-  latitude  Float?
-  longitude Float?
-  createdAt DateTime     @default(now())
-  updatedAt DateTime     @updatedAt
+  address      String?
+  latitude     Float?
+  longitude    Float?
+  // Issue #520: weekly opening hours as structured JSON (validated by Zod)
+  // and the IANA time zone used to interpret them. Null hours = "hours
+  // unknown" (included in eligible results unless openNow=true is requested).
+  openingHours Json?
+  timeZone     String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   user              User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   capabilities      FacilityCapability[]

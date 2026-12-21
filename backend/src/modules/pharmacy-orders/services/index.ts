@@ -17,6 +17,7 @@
 import { Prisma } from '@prisma/client';
 import type { FulfillmentItem, FulfillmentRejectionReason, FulfillmentStatus, FulfillmentUnfulfilledReason, Role } from '@prisma/client';
 import { prisma } from '../../../db/prisma-client';
+import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
 import { publish } from '../../../events';
 import { computeConfirmedSignal, formatOrderResponse } from '../../../utils/order-utils';
@@ -378,6 +379,57 @@ export async function getFulfillment(recordId: string, requester: Requester) {
     throw new HttpError('FULFILLMENT_NOT_FOUND', 'Fulfillment record not found.');
   }
   return record;
+}
+
+/**
+ * Patient (or active guardian) confirms receipt of a fulfilled record
+ * (issue #515, ADR 0019 Phase B part 1). One-shot conditional UPDATE on
+ * `status = fulfilled AND confirmedAt IS NULL` within the existing
+ * ORDER_CONFIRMATION_WINDOW_HOURS window; the audit event commits with it.
+ * `updatedAt` is the record's fulfillment timestamp (it is set when the
+ * facility's last item makes status `fulfilled` and cannot change afterwards
+ * except for this confirmation).
+ */
+export async function confirmFulfillmentReceipt(
+  recordId: string,
+  requester: Requester,
+  actor: AuditActor,
+) {
+  if (requester.role !== 'patient') {
+    throw new HttpError('FULFILLMENT_FORBIDDEN', 'Only the order\'s patient or active guardian can confirm receipt.');
+  }
+  // Reuse the patient/guardian read rule from issue #323 (404 for anyone else).
+  await getFulfillment(recordId, requester);
+
+  const windowStart = new Date(Date.now() - config.orders.confirmationWindowHours * 60 * 60 * 1000);
+  const confirmedAt = new Date();
+  const result = await prisma.$transaction(async (tx) => {
+    const confirmed = await repo.confirmFulfillmentRecordReceipt(tx, recordId, windowStart, confirmedAt);
+    if (!confirmed) {
+      const current = await repo.findFulfillmentRecordById(recordId, tx);
+      if (!current) throw new HttpError('FULFILLMENT_NOT_FOUND', 'Fulfillment record not found.');
+      if (current.confirmedAt) {
+        throw new HttpError('FULFILLMENT_ALREADY_CONFIRMED', 'Receipt for this fulfillment record has already been confirmed.');
+      }
+      if (current.status !== 'fulfilled') {
+        throw new HttpError('FULFILLMENT_NOT_FULFILLED', 'Receipt can only be confirmed after the fulfillment record is fulfilled.');
+      }
+      if (current.updatedAt < windowStart) {
+        throw new HttpError('FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED', 'The receipt confirmation window has elapsed.');
+      }
+      throw new HttpError('FULFILLMENT_TERMINAL', 'Unable to confirm fulfillment receipt.');
+    }
+    await recordAudit(tx, actor, {
+      entityType: 'FulfillmentRecord',
+      entityId: recordId,
+      action: 'fulfillment.receipt_confirmed',
+      fromState: 'fulfilled',
+      toState: 'confirmed',
+      metadata: { confirmationSource: 'patient' },
+    });
+    return repo.findFulfillmentRecordById(recordId, tx);
+  });
+  return result;
 }
 
 /**
