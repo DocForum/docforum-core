@@ -17,6 +17,7 @@
     "test:integration:payments-testnet": "DATABASE_URL_TEST=postgresql://docforum:docforum@localhost:5435/docforum_payments_test vitest run tests/testnet-integration",
     "test:all": "vitest run",
     "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "tsx scripts/db-reset.ts",
     "reconcile:escrows": "tsx scripts/reconcile-escrows.ts",
     "new:module": "node scripts/new-module.mjs",
     "docs:access-matrix": "tsx scripts/gen-access-matrix.ts",

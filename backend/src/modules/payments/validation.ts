@@ -108,3 +108,30 @@ export const ledgerCsvQuerySchema = z
   .refine((query) => !query.from || !query.to || query.from <= query.to, {
     message: '`from` must not be after `to`.',
   });
+
+/** A ledger-summary range may span at most 24 UTC calendar months (issue #528). */
+export const MAX_LEDGER_SUMMARY_MONTHS = 24;
+
+const utcMonthIndex = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
+
+/** GET /payments/facility/ledger/summary (issue #528). Both bounds are
+ * optional: `to` defaults to now, and `from` defaults to the start of the
+ * UTC month 11 months before `to` (a rolling 12-month window). */
+export const ledgerSummaryQuerySchema = z
+  .object({
+    from: isoDate.optional(),
+    to: inclusiveEndDate.optional(),
+  })
+  .strict()
+  .refine((query) => !query.from || !query.to || query.from <= query.to, {
+    message: '`from` must not be after `to`.',
+  })
+  .transform((query) => {
+    const to = query.to ?? new Date();
+    const from =
+      query.from ?? new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 11, 1, 0, 0, 0, 0));
+    return { from, to };
+  })
+  .refine((range) => utcMonthIndex(range.to) - utcMonthIndex(range.from) + 1 <= MAX_LEDGER_SUMMARY_MONTHS, {
+    message: `range must not exceed ${MAX_LEDGER_SUMMARY_MONTHS} months.`,
+  });

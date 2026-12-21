@@ -240,6 +240,34 @@ export function aggregateFacilityPayments(facilityId: string, from?: Date, to?: 
   });
 }
 
+export type FacilityMonthlyLedgerRow = {
+  month: string;
+  assetCode: string;
+  status: PaymentIntentStatus;
+  total: string;
+};
+
+/** Issue #528: per-month, per-asset, per-status totals in ONE grouped SQL
+ * query. `date_trunc('month', ...)` buckets by UTC calendar month (`createdAt`
+ * is stored in UTC). `SUM(amount)` runs in PostgreSQL numeric and is returned
+ * as text, so no amount ever passes through a floating-point number. */
+export function summarizeFacilityPaymentsByMonth(facilityId: string, from: Date, to: Date) {
+  return prisma.$queryRaw<FacilityMonthlyLedgerRow[]>`
+    SELECT
+      to_char(date_trunc('month', "createdAt"), 'YYYY-MM') AS "month",
+      "assetCode" AS "assetCode",
+      "status"::text AS "status",
+      SUM("amount")::text AS "total"
+    FROM "PaymentIntent"
+    WHERE "facilityId" = ${facilityId}
+      AND "status" IN ('escrowed', 'released', 'refunded')
+      AND "createdAt" >= ${from}
+      AND "createdAt" <= ${to}
+    GROUP BY 1, 2, 3
+    ORDER BY 1 ASC, 2 ASC, 3 ASC
+  `;
+}
+
 // findFacilityNamesByIds removed in issue #318 — call
 // facilitiesService.getFacilityNamesByIds instead.
 

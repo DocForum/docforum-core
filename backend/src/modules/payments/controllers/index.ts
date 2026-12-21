@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import type { Request, Response } from 'express';
 import * as paymentsService from '../services';
-import { walletLinkSchema, paymentHistoryQuerySchema, ledgerCsvQuerySchema, adminIntentListQuerySchema } from '../validation';
+import { walletLinkSchema, paymentHistoryQuerySchema, ledgerCsvQuerySchema, ledgerSummaryQuerySchema, adminIntentListQuerySchema } from '../validation';
 import { logger as rootLogger } from '../../../logger';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
@@ -171,6 +171,14 @@ export async function listFacilityLedger(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const filters = paymentHistoryQuerySchema.parse(req.query);
   res.status(200).json(await paymentsService.listFacilityPaymentLedger(req.user.id, filters));
+}
+
+/** GET /payments/facility/ledger/summary (issue #528): per-month, per-asset
+ * totals grouped by status for the caller's own facility. */
+export async function getFacilityLedgerSummary(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const filters = ledgerSummaryQuerySchema.parse(req.query);
+  res.status(200).json(await paymentsService.summarizeFacilityPaymentLedger(req.user.id, filters));
 }
 
 /** GET /payments/facility/ledger.csv (issue #329). Streamed: each page is

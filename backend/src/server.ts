@@ -19,7 +19,7 @@ import { startConsultationSignOffJob } from './jobs/consultation-sign-off';
 import { startAuthTokenPruneJob } from './jobs/auth-token-prune';
 import { expireUnfulfilledOrders } from './jobs/lab-order-expiry';
 import { prisma } from './db/prisma-client';
-import { startNotificationFanout } from './modules/notifications/services';
+import { closeAllNotificationStreams, startNotificationFanout } from './modules/notifications/services';
 
 const app = createApp();
 
@@ -89,6 +89,8 @@ async function shutdown(signal: string) {
   stopFollowUpExpiry();
   stopConsultationSignOff();
   stopAuthTokenPrune();
+  // Issue #545: tell open SSE clients to reconnect before closing the server.
+  closeAllNotificationStreams();
   await stopNotificationFanout();
   if (server) {
     await new Promise<void>((resolve) => {

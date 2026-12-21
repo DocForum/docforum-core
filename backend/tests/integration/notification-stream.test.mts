@@ -259,6 +259,27 @@ describe('GET /notifications/stream', () => {
     expect(stream.notificationHub.publish(users.bob.id, { data: 'late' })).toBe(0);
   });
 
+  it('closes every stream with a reconnect frame and ends the response on shutdown', async () => {
+    const alice = await connect(users.alice.token);
+    const bob = await connect(users.bob.token);
+    await waitForCount(users.alice.id, 1);
+    await waitForCount(users.bob.id, 1);
+
+    const closed = stream.closeAllNotificationStreams();
+    expect(closed).toBe(2);
+    expect(stream.notificationHub.count(users.alice.id)).toBe(0);
+    expect(stream.notificationHub.count(users.bob.id)).toBe(0);
+
+    for (const res of [alice, bob]) {
+      const body = await res.waitFor((b) =>
+        b.includes('event: reconnect\ndata: {"reason":"server-shutdown"}\n\n'),
+      );
+      expect(body).toMatch(/retry: \d+\n\nevent: reconnect\ndata: \{"reason":"server-shutdown"\}\n\n$/);
+      await res.ended;
+    }
+    expect(stream.notificationHub.publish(users.alice.id, { data: 'late' })).toBe(0);
+  });
+
   it('unsubscribes when the client disconnects', async () => {
     const res = await connect(users.alice.token);
     await waitForCount(users.alice.id, 1);
