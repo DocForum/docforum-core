@@ -20,6 +20,7 @@ import { startAuthTokenPruneJob } from './jobs/auth-token-prune';
 import { expireUnfulfilledOrders } from './jobs/lab-order-expiry';
 import { prisma } from './db/prisma-client';
 import { startNotificationFanout } from './modules/notifications/services';
+import { beginShutdown } from './health/shutdown';
 
 const app = createApp();
 
@@ -76,6 +77,8 @@ void startServer().catch((_error: unknown) => {
 async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
+  // Readiness answers 503 `draining` from this point on (issue #546).
+  beginShutdown();
   // eslint-disable-next-line no-console
    logger.info(`[shutdown] ${signal} received; draining HTTP requests`);
   clearInterval(pruneTimer);
@@ -90,6 +93,11 @@ async function shutdown(signal: string) {
   stopConsultationSignOff();
   stopAuthTokenPrune();
   await stopNotificationFanout();
+  // Give the load balancer time to observe the not-ready answer before the
+  // listener closes (issue #546). Default 0 keeps the previous timing.
+  if (config.shutdownReadinessGraceMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, config.shutdownReadinessGraceMs));
+  }
   if (server) {
     await new Promise<void>((resolve) => {
       const timeout = setTimeout(() => server?.closeAllConnections(), 10_000);

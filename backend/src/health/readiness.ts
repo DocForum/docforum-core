@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from '../config';
 import { prisma } from '../db/prisma-client';
 import { getNotificationFanoutState, type FanoutState } from '../modules/notifications/services';
+import { isShuttingDown } from './shutdown';
 
 export type ReadinessResult = {
   status: 'ready' | 'not_ready';
@@ -15,6 +16,9 @@ export type ReadinessResult = {
     // real-time is best-effort (clients resync over HTTP), so a listener
     // that is reconnecting must not pull the whole instance out of service.
     notifications: FanoutState;
+    // Issue #546: `draining` once SIGTERM/SIGINT has started shutdown, so a
+    // load balancer stops routing new requests here. Gating.
+    shutdown: 'ok' | 'draining';
   };
 };
 
@@ -93,8 +97,9 @@ export function createReadinessChecker(checks: ReadinessChecks, cacheMs = CACHE_
   let inFlight: Promise<ReadinessResult> | undefined;
 
   return async function getReadiness(): Promise<ReadinessResult> {
-    if (cached && cached.expiresAt > Date.now()) return cached.value;
-    if (inFlight) return inFlight;
+    const drainingAtStart = isShuttingDown();
+    if (!drainingAtStart && cached && cached.expiresAt > Date.now()) return cached.value;
+    if (!drainingAtStart && inFlight) return inFlight;
 
     const pending: Promise<ReadinessResult> = (async () => {
       const [configuration, database, migrations, payments] = await Promise.all([
@@ -103,18 +108,33 @@ export function createReadinessChecker(checks: ReadinessChecks, cacheMs = CACHE_
         checks.migrations().then(() => 'ok' as const, () => 'pending' as const),
         checks.payments(),
       ]);
-      const ready = configuration === 'ok' && database === 'ok' && migrations === 'ok';
+      const shutdown = isShuttingDown() ? ('draining' as const) : ('ok' as const);
+      const ready =
+        shutdown === 'ok' && configuration === 'ok' && database === 'ok' && migrations === 'ok';
       const result: ReadinessResult = {
         status: ready ? 'ready' : 'not_ready',
-        checks: { configuration, database, migrations, payments, notifications: checks.notifications() },
+        checks: {
+          configuration,
+          database,
+          migrations,
+          payments,
+          notifications: checks.notifications(),
+          shutdown,
+        },
       };
       return result;
-    })().finally(() => {
+    })();
+
+    // While draining, never read from or write to the cache (issue #546): the
+    // balancer must see the flip immediately, not an earlier cached 200.
+    if (drainingAtStart) return pending;
+
+    const tracked = pending.finally(() => {
       inFlight = undefined;
     });
-    inFlight = pending;
+    inFlight = tracked;
 
-    const value = await pending;
+    const value = await tracked;
     cached = { expiresAt: Date.now() + cacheMs, value };
     return value;
   };
