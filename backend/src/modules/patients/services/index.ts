@@ -1,5 +1,5 @@
-import { Prisma } from '@prisma/client';
 import { prisma, runWithRlsContext } from '../../../db/prisma-client';
+import { isForeignKeyRefusal } from '../../../db/prisma-errors';
 import type { PatientProfile } from '@prisma/client';
 import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
@@ -401,20 +401,7 @@ export function listRetentionHolds(): RetentionHold[] {
   return [...retentionHolds.values()];
 }
 
-/**
- * True when a delete was refused by a foreign key that still references the
- * row. Postgres reports `ON DELETE RESTRICT` as SQLSTATE 23001
- * (restrict_violation), which Prisma surfaces as an *unknown* request error
- * rather than P2003 (P2003 is 23503, what NO ACTION raises) — so both shapes
- * are checked.
- */
-export function isForeignKeyRefusal(err: unknown): boolean {
-  if (err instanceof Prisma.PrismaClientKnownRequestError) return err.code === 'P2003';
-  if (err instanceof Prisma.PrismaClientUnknownRequestError) {
-    return /\b23001\b|violates RESTRICT setting of foreign key constraint/.test(err.message);
-  }
-  return false;
-}
+export { isForeignKeyRefusal };
 
 export interface PurgeResult {
   purged: number;

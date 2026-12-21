@@ -16,27 +16,39 @@ const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const PORT = 5486;
 const runId = Date.now();
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docforum-prisma-errors-pg-'));
-const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: 'docforum', password: 'docforum', port: PORT, persistent: false });
+const pg = new EmbeddedPostgres({
+  databaseDir: dataDir,
+  user: 'docforum',
+  password: 'docforum',
+  port: PORT,
+  persistent: false,
+  initdbFlags: ['--encoding=UTF8'],
+});
 const databaseUrl = `postgresql://docforum:docforum@localhost:${PORT}/docforum_prisma_errors_test`;
 
 // Anything that would identify a table, column, constraint or Prisma itself.
-const LEAKS = /Specialty|DoctorSpecialty|doctorProfileId|specialtyId|fkey|_key|constraint|prisma|invocation|P20\d\d/i;
+const LEAKS = /Specialty|DoctorSpecialty|PatientProfile|doctorProfileId|specialtyId|userId|fkey|_key|constraint|prisma|invocation|P20\d\d|23001|RESTRICT/i;
 
 describe('Prisma error mapping against a real database', () => {
   let app: express.Express;
   let prisma: typeof import('../../src/db/prisma-client.js').prisma;
   let doctorProfileId: string;
+  let patientUserId: string;
   let specialtyName: string;
 
   beforeAll(async () => {
     await pg.initialise();
     await pg.start();
     await pg.createDatabase('docforum_prisma_errors_test');
-    execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
-      cwd: BACKEND_ROOT,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdio: 'pipe',
-    });
+    execFileSync(
+      process.execPath,
+      [path.join(BACKEND_ROOT, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
+      {
+        cwd: BACKEND_ROOT,
+        env: { ...process.env, DATABASE_URL: databaseUrl },
+        stdio: 'pipe',
+      },
+    );
     process.env.DATABASE_URL = databaseUrl;
     prisma = (await import('../../src/db/prisma-client.js')).prisma;
     const { errorHandler } = await import('../../src/middleware/error-handler.js');
@@ -45,6 +57,11 @@ describe('Prisma error mapping against a real database', () => {
       data: { email: `prisma-errors-${runId}@example.com`, passwordHash: 'unused', role: 'doctor' },
     });
     doctorProfileId = (await prisma.doctorProfile.create({ data: { userId: user.id, fullName: 'Prisma Errors', timeZone: 'UTC' } })).id;
+    const patientUser = await prisma.user.create({
+      data: { email: `prisma-restrict-${runId}@example.com`, passwordHash: 'unused', role: 'patient' },
+    });
+    patientUserId = patientUser.id;
+    await prisma.patientProfile.create({ data: { userId: patientUserId, fullName: 'Restrict Target' } });
     specialtyName = `Existing ${runId}`;
     await prisma.specialty.create({ data: { name: specialtyName, slug: `existing-${runId}` } });
 
@@ -70,6 +87,16 @@ describe('Prisma error mapping against a real database', () => {
     app.post('/p2002', async () => {
       await prisma.specialty.create({ data: { name: specialtyName, slug: `dup-${randomUUID()}` } });
     });
+    // Issue #503: PatientProfile.userId -> User.id is ON DELETE RESTRICT,
+    // which Postgres reports as SQLSTATE 23001 (PrismaClientUnknownRequestError).
+    app.post('/restrict-23001', async () => {
+      await prisma.user.delete({ where: { id: patientUserId } });
+    });
+    app.post('/restrict-23001-in-transaction', async () => {
+      await prisma.$transaction(async (tx) => {
+        await tx.user.delete({ where: { id: patientUserId } });
+      });
+    });
     app.use(errorHandler);
   }, 180_000);
 
@@ -84,6 +111,8 @@ describe('Prisma error mapping against a real database', () => {
     ['/p2025-in-transaction', 404, 'NOT_FOUND', 'Record not found.'],
     ['/p2003', 422, 'INVALID_REFERENCE', 'The request refers to a record that does not exist or is still in use.'],
     ['/p2003-in-transaction', 422, 'INVALID_REFERENCE', 'The request refers to a record that does not exist or is still in use.'],
+    ['/restrict-23001', 422, 'INVALID_REFERENCE', 'The request refers to a record that does not exist or is still in use.'],
+    ['/restrict-23001-in-transaction', 422, 'INVALID_REFERENCE', 'The request refers to a record that does not exist or is still in use.'],
     ['/p2002', 409, 'DUPLICATE_RECORD', 'A record with this value already exists.'],
   ])('%s answers %i with a coded generic message', async (route, status, code, message) => {
     const res = await request(app).post(route);
@@ -92,7 +121,8 @@ describe('Prisma error mapping against a real database', () => {
     expect(res.text).not.toMatch(LEAKS);
   });
 
-  it('wrote nothing for the failed foreign-key inserts', async () => {
+  it('wrote nothing for the failed foreign-key inserts and kept the RESTRICT-protected row', async () => {
     expect(await prisma.doctorSpecialty.count({ where: { doctorProfileId } })).toBe(0);
+    expect(await prisma.user.findUnique({ where: { id: patientUserId } })).not.toBeNull();
   });
 });
