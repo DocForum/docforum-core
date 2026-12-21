@@ -293,8 +293,10 @@ describe('query budgets for list endpoints', () => {
     const specialty = await prisma.specialty.create({
       data: { name: `Query Budget Specialty ${runId}`, slug: `query-budget-${runId}` },
     });
+    const directoryDoctorIds: string[] = [];
     for (let index = 0; index < 50; index += 1) {
       const doctor = await createDoctor(`directory-${index}`);
+      directoryDoctorIds.push(doctor.profile.id);
       await prisma.doctorSpecialty.create({
         data: { doctorProfileId: doctor.profile.id, specialtyId: specialty.id },
       });
@@ -323,10 +325,13 @@ describe('query budgets for list endpoints', () => {
         holdDurationMinutes: 30,
       },
     });
+    // One doctor per entry (reusing the directory doctors seeded above): the
+    // active-waitlist-entry unique index is per (patient, doctor, specialty),
+    // so 50 entries against the same doctor would collide on it.
     await prisma.waitlistEntry.createMany({
-      data: Array.from({ length: 50 }, (_, index) => ({
+      data: directoryDoctorIds.map((doctorProfileId, index) => ({
         patientProfileId: manyPatient.profile.id,
-        doctorProfileId: manyDoctor.profile.id,
+        doctorProfileId,
         earliestAcceptable: new Date(Date.UTC(2031, 6, 1 + index)),
         latestAcceptable: new Date(Date.UTC(2031, 6, 5 + index)),
         holdDurationMinutes: 30,
