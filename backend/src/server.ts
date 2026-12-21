@@ -1,9 +1,6 @@
 import { createApp } from './app';
 import { config } from './config';
 import { logger } from './logger';
-import { pruneLoginAttempts } from './modules/auth/services';
-import { pruneIdempotencyKeys } from './middleware/idempotency';
-import { pruneOldAccessLogs } from './modules/audit/services';
 import { startPatientExportJobs } from './jobs/patient-exports';
 import { startEscrowEventPoller } from './jobs/escrow-events';
 import { validatePlatformSigners } from './modules/payments/services/platform-signers';
@@ -17,7 +14,8 @@ import { startOrderExpiryJob } from './jobs/order-expiry';
 import { startFollowUpExpiryJob } from './jobs/follow-up-expiry';
 import { startConsultationSignOffJob } from './jobs/consultation-sign-off';
 import { startAuthTokenPruneJob } from './jobs/auth-token-prune';
-import { expireUnfulfilledOrders } from './jobs/lab-order-expiry';
+import { startLabOrderExpiryJob } from './jobs/lab-order-expiry';
+import { startRetentionPruneJob } from './jobs/retention-prunes';
 import { prisma } from './db/prisma-client';
 import { startNotificationFanout } from './modules/notifications/services';
 import { beginShutdown } from './health/shutdown';
@@ -48,6 +46,10 @@ const stopConsultationSignOff = startConsultationSignOffJob();
 // Expired/consumed auth tokens, revoked sessions and stale SEP-10
 // challenges, in bounded batches (Phase 8, issue #276).
 const stopAuthTokenPrune = startAuthTokenPruneJob();
+// Retention prunes: login-throttle, access-log, idempotency (issue #453).
+const stopRetentionPrunes = startRetentionPruneJob();
+// Lab-order expiry sweep (issue #453).
+const stopLabOrderExpiry = startLabOrderExpiryJob();
 // Cross-instance real-time notification fan-out (Phase 6, issue #330): a
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopNotificationFanout = startNotificationFanout();
@@ -81,8 +83,8 @@ async function shutdown(signal: string) {
   beginShutdown();
   // eslint-disable-next-line no-console
    logger.info(`[shutdown] ${signal} received; draining HTTP requests`);
-  clearInterval(pruneTimer);
-  clearInterval(orderExpiryTimer);
+  stopRetentionPrunes();
+  stopLabOrderExpiry();
   stopPatientExports();
   stopEscrowEventPoller();
   stopAccountPurge();
@@ -113,51 +115,6 @@ async function shutdown(signal: string) {
 process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 process.on('SIGINT', () => { void shutdown('SIGINT'); });
 
-// Login-throttle cleanup (Phase 8, issue #35). A plain interval, per
-// ARCHITECTURE_ESSENTIALS.md ("keep jobs simple until a real job exists —
-// don't pre-install a queue"); `unref()` so it never keeps the process
-// alive on shutdown. Lives here rather than in app.ts so test suites, which
-// only build the app, don't start a timer.
-const pruneTimer = setInterval(() => {
-  void pruneLoginAttempts()
-    .then((removed) => {
-      if (removed > 0) {
-        logger.info(`[jobs] pruned ${removed} stale login-throttle row(s)`);
-      }
-    })
-    .catch((_err) => {
-      // Errors are logged elsewhere; suppress here to avoid double-logging.
-    });
-
-  // Access-log retention (Phase 8, issue #45): drop rows older than
-  // config.accessLog.retentionDays. Same interval as the throttle prune —
-  // hourly is far more often than a 365-day window needs, but a second
-  // timer for one cheap DELETE is not worth the complexity.
-  void pruneOldAccessLogs()
-    .then((removed) => {
-      if (removed > 0) {
-        logger.info(`[jobs] pruned ${removed} expired access-log row(s)`);
-      }
-    })
-    .catch((_err) => {
-      // Errors are logged elsewhere; suppress here to avoid double-logging.
-    });
-
-  // Idempotency-key retention (Phase 8, issue #48): drop rows whose TTL has
-  // passed. Correctness does not depend on it, but pruning keeps the table
-  // bounded.
-  void pruneIdempotencyKeys()
-    .then((removed) => {
-      if (removed > 0) {
-        logger.info(`[jobs] pruned ${removed} expired idempotency-key row(s)`);
-      }
-    })
-    .catch((_err) => {
-      // Errors are logged elsewhere; suppress here to avoid double-logging.
-    });
-}, config.loginThrottle.pruneIntervalSeconds * 1000);
-pruneTimer.unref();
-
 // Patient data export worker + expiry cleanup (Phase 8, issue #40).
 startPatientExportJobs();
 startEscrowEventPoller();
@@ -176,9 +133,3 @@ startPaymentIntentJobs();
 startReferralExpiryJob();
 // Unconfirmed order expiry job (auto-confirm when window elapses with no dispute).
 startOrderExpiryJob();
-
-// Lab orders still unfulfilled past their expiresAt move to `expired`.
-const orderExpiryTimer = setInterval(() => { void expireUnfulfilledOrders().catch((_err) => {
-      // Errors are logged elsewhere; suppress here to avoid double-logging.
-    }); }, 60 * 60 * 1000);
-orderExpiryTimer.unref();
