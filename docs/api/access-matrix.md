@@ -294,7 +294,7 @@ Every route also passes the application middleware, in order:
 | `GET /payments/mine` | `patient` | `authenticate` | — | — | — |
 | `GET /payments/facility/ledger` | `facility` | `authenticate` | — | — | — |
 | `GET /payments/facility/ledger.csv` | `facility` | `authenticate` | — | — | — |
-| `GET /payments/facility/ledger/summary` | `facility` | `authenticate` | — | — | — |
+| `GET /payments/facility/ledger/summary` | `facility` | `authenticate` | — | — | `(anonymous)` |
 | `POST /payments/wallet-link` | `facility, patient` | `authenticate` | yes | — | — |
 | `GET /payments/wallet-link` | `facility, patient` | `authenticate` | — | — | — |
 | `GET /payments/intents` | `admin` | `authenticate` | — | — | `(anonymous)` |
