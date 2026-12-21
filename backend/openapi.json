@@ -1884,6 +1884,30 @@
         }
       }
     },
+    "/payments/mine.csv": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "payments_get_payments_mine_csv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
     "/payments/facility/ledger": {
       "get": {
         "tags": [
@@ -3235,6 +3259,30 @@
         "responses": {
           "204": {
             "description": "Feed URL revoked"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/availability/closures": {
+      "get": {
+        "tags": [
+          "availability"
+        ],
+        "operationId": "availability_get_availability_closures",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
           },
           "401": {
             "description": "Authentication required"

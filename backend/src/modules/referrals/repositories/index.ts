@@ -68,6 +68,7 @@ export function updateReferralConditional(
     cancelledReason?: string;
     declineReason?: ReferralDeclineReason;
     declineReasonNote?: string | null;
+    expiryReminderSentAt?: Date | null;
   },
 ) {
   return db.referral.updateMany({
@@ -99,6 +100,32 @@ export function expireStalePendingReferrals(db: DbClient, cutoff: Date, now: Dat
       // tell the referring doctor their referral lapsed.
       referringDoctorNotifiedAt: now,
     },
+  });
+}
+
+/**
+ * Issue #534: pending referrals within the reminder window of their TTL
+ * deadline that have not been reminded yet. `reminderCutoff` is
+ * `now - (pendingTtlDays - expiryReminderDays)` — the same shape as the
+ * expiry sweep's own cutoff, just a smaller delay — so a referral matches
+ * here before it matches `expireStalePendingReferrals`, never after.
+ */
+export function listReferralsNeedingExpiryReminder(db: DbClient, reminderCutoff: Date) {
+  return db.referral.findMany({
+    where: { status: 'pending', updatedAt: { lt: reminderCutoff }, expiryReminderSentAt: null },
+    select: { id: true, referringDoctor: { select: { userId: true } } },
+  });
+}
+
+/**
+ * One conditional UPDATE: only marks `expiryReminderSentAt` when the
+ * referral is still pending and has not been reminded yet, so two
+ * concurrent sweep runs can send at most one reminder between them.
+ */
+export function markExpiryReminderSent(db: DbClient, id: string, now: Date) {
+  return db.referral.updateMany({
+    where: { id, status: 'pending', expiryReminderSentAt: null },
+    data: { expiryReminderSentAt: now },
   });
 }
 

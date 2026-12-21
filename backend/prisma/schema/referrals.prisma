@@ -95,6 +95,12 @@ model Referral {
   // Issue #8: set together with status `expired` — when, and why.
   expiredAt                 DateTime?
   expiredReason             ReferralExpiryReason?
+  // Issue #534: set once a pending-expiry reminder has been sent for the
+  // current pending period, so the sweep job never sends a second one.
+  // Cleared back to null whenever a cascade (cancel/no-show) returns the
+  // referral to `pending` — that starts a new TTL window, so it earns a
+  // reminder of its own.
+  expiryReminderSentAt      DateTime?
   createdAt                 DateTime               @default(now())
   updatedAt                 DateTime               @updatedAt
 

@@ -291,6 +291,7 @@ Every route also passes the application middleware, in order:
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
+| `GET /payments/mine.csv` | `patient` | `authenticate` | — | — | `(anonymous)` |
 | `GET /payments/mine` | `patient` | `authenticate` | — | — | — |
 | `GET /payments/facility/ledger` | `facility` | `authenticate` | — | — | — |
 | `GET /payments/facility/ledger.csv` | `facility` | `authenticate` | — | — | — |

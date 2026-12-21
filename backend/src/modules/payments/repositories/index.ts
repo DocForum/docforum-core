@@ -188,6 +188,18 @@ export function findPaymentHistoryPage(
   });
 }
 
+/** Issue #527: the patient's own CSV download needs the facility name per
+ * row (unlike the facility ledger CSV, where the owner IS the facility),
+ * so this page carries that one extra join the JSON endpoint doesn't need. */
+export function findPatientPaymentHistoryPageWithFacility(patientProfileId: string, filter: PaymentHistoryFilter) {
+  return prisma.paymentIntent.findMany({
+    where: { ...paymentHistoryWhere(filter), patientProfileId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: filter.take,
+    include: { facility: { select: { name: true } } },
+  });
+}
+
 export type AdminIntentFilter = {
   status?: PaymentIntentStatus;
   assetCode?: string;
