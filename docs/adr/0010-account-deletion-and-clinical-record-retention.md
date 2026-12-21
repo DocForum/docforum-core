@@ -34,14 +34,18 @@ inventory was first taken (re-checked when rebasing this PR):
 | FK | ON DELETE | Treatment |
 |---|---|---|
 | `Referral.patientProfileId → PatientProfile` | RESTRICT (Prisma default) | Clinical record — retention hold `referrals` |
+| `IntakeForm.patientProfileId → PatientProfile` (issue #1, #502) | RESTRICT | Clinical record (patient-reported symptoms and notes) — retention hold `intake` |
 | `Prescription.patientProfileId`, `LabOrder.patientProfileId → PatientProfile` | RESTRICT (Prisma default) | Append-only orders — retention hold `orders` |
 | `AccessLog.patientProfileId → PatientProfile` (issue #45) | CASCADE | Audit of who viewed the record — retention hold `access_logs` (below) |
 | `PatientExport.patientProfileId → PatientProfile` (issue #40) | CASCADE | Derived copy — deleted at anonymisation |
 
-`IntakeForm`, `Consultation`, `LabResult` and `FulfillmentRecord` reach the
+`Consultation`, `LabResult` and `FulfillmentRecord` reach the
 patient through an appointment or an order rather than their own patient
-foreign key, so the holds above already cover them. Anything that later
-gains a direct patient FK is covered by the rule in the retention table.
+foreign key, so the holds above already cover them (`IntakeForm` gained a
+direct `patientProfileId` FK in issue #1 and is covered by its own
+`onDelete: Restrict` FK and `intake` retention hold since issue #502).
+Anything that later gains a direct patient FK is covered by the rule in the
+retention table.
 
 No repository document establishes a **legal retention period** for
 clinical, order or payment records after an account is deleted (PRD §5 puts
@@ -80,7 +84,8 @@ a person.
 | `Appointment` | **Retained unchanged** | **Indefinitely. Legal period is an open decision** | Clinical record, and part of the doctor's history. FK stays RESTRICT. |
 | `PaymentIntent` | **Retained unchanged** | **Indefinitely. Legal period is an open decision** | Financial record; the escrow on-chain is immutable regardless. FK stays RESTRICT. |
 | `Referral`, `Prescription`(+items), `LabOrder`(+`LabResult`) | **Retained unchanged** | **Indefinitely. Open decision** | Hard rules 1/3: orders and referral snapshots are immutable. Patient FK is RESTRICT; retention holds `referrals` and `orders`. |
-| Future clinical/order rows (`IntakeForm`, `Consultation`, `FulfillmentRecord`, if they gain a direct patient FK) | **Retained unchanged** | **Indefinitely. Open decision** | **Rule for whoever builds them:** their patient FK must be `onDelete: Restrict`, and they must be added to the purge's retention holds (`src/retention-holds.ts`). |
+| `IntakeForm` (issue #1, #502) | **Retained unchanged** | **Indefinitely. Open decision** | Clinical record (structured symptoms and encrypted free-text notes). Patient FK is RESTRICT; retention hold `intake`. |
+| Future clinical/order rows (`Consultation`, `FulfillmentRecord`, if they gain a direct patient FK) | **Retained unchanged** | **Indefinitely. Open decision** | **Rule for whoever builds them:** their patient FK must be `onDelete: Restrict`, and they must be added to the purge's retention holds (`src/retention-holds.ts`). |
 | `AccessLog` rows about the patient (issue #45) | **Retained unchanged** | `ACCESS_LOG_RETENTION_DAYS`, then pruned by its own job | The audit trail of who read the record. Its FK cascades, so the purge holds (`access_logs`) until the access-log prune has removed them, instead of erasing them with the profile. |
 | `PatientExport` (+chunks) (issue #40) | **Deleted at anonymisation**, in the same transaction | — | Derived copies, not records of care. An export mid-generation loses its row, so it can never publish. |
 | Notifications / other copies of patient data (future) | **Deleted at anonymisation** | — | Derived copies, not records of care. |
@@ -113,9 +118,9 @@ and changing them is a separate decision for whoever designs those flows.
 
 An interval job (`src/jobs/account-purge.ts`; plain interval, per
 ARCHITECTURE_ESSENTIALS) hard-deletes **tombstones only**: an anonymised
-patient whose profile has no retained records (no appointment, payment
-intent, prescription, lab order, referral or access-log row, checked through
-each module's service via `src/retention-holds.ts`),
+patient whose profile has no retained records (no appointment, intake form,
+payment intent, prescription, lab order, referral or access-log row, checked
+through each module's service via `src/retention-holds.ts`),
 once `ACCOUNT_PURGE_GRACE_HOURS` (default 24) has passed since deletion.
 The grace period is operational, not legal. It lets requests already in
 flight under a still-valid access token finish before the row disappears.

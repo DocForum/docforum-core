@@ -31,3 +31,8 @@ export function findIntakesPageForPatient(patientProfileId: string, cursor: stri
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
   });
 }
+
+/** Existence check for the account-deletion retention hold (issue #502, ADR 0010). */
+export async function patientHasIntakeForms(patientProfileId: string): Promise<boolean> {
+  return (await prisma.intakeForm.findFirst({ where: { patientProfileId }, select: { id: true } })) !== null;
+}

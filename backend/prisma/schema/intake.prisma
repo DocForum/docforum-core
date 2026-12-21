@@ -9,7 +9,9 @@ model IntakeForm {
   freeTextNotes    String?
   createdAt        DateTime @default(now())
 
-  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
+  // Explicit RESTRICT (issue #502, ADR 0010): intake forms are clinical
+  // records and must outlive account deletion rather than cascading away.
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Restrict)
 
   @@index([patientProfileId, createdAt])
 }
