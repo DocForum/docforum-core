@@ -95,6 +95,12 @@ describe('patient data export', () => {
     return created.body.id as string;
   }
 
+  /** The process-local memory object store used by OBJECT_STORAGE_DRIVER=memory. */
+  async function memoryObjects(): Promise<Map<string, { body: Buffer; contentType: string | undefined }>> {
+    const { getObjectStorage } = await import('../../src/utils/object-storage.js');
+    return (getObjectStorage() as unknown as { objects: Map<string, { body: Buffer; contentType: string | undefined }> }).objects;
+  }
+
   beforeAll(async () => {
     await pg.initialise();
     await pg.start();
@@ -110,6 +116,10 @@ describe('patient data export', () => {
     process.env.PATIENT_EXPORT_PAGE_SIZE = String(PAGE_SIZE);
     process.env.PATIENT_EXPORT_CHUNK_BYTES = String(CHUNK_BYTES);
     process.env.PATIENT_EXPORT_TTL_HOURS = '24';
+    // Issue #514: exercise the new object-storage bundle path with the
+    // in-process memory driver (the driver `none` chunk fallback lives in
+    // patient-export-fallback.test.mts).
+    process.env.OBJECT_STORAGE_DRIVER = 'memory';
     process.env.PLATFORM_PAYER_SECRET = PAYER_SECRET;
     process.env.PLATFORM_RELEASER_SECRET = RELEASER_SECRET;
 
@@ -321,25 +331,41 @@ describe('patient data export', () => {
     expect(res.body).not.toMatch(/passwordHash|tokenHash|csrf|LoginAttempt/i);
   });
 
-  it('streams large histories in bounded chunks', async () => {
+  it('writes the bundle to object storage under a server key and streams it back (no Postgres chunks)', async () => {
     const exportId = await requestAndGenerate(alice.token);
     const record = await prisma.patientExport.findUniqueOrThrow({ where: { id: exportId } });
-    const chunks = await prisma.patientExportChunk.findMany({ where: { exportId }, orderBy: { seq: 'asc' } });
-    expect(record.chunkCount).toBe(chunks.length);
-    expect(chunks.length).toBeGreaterThan(3);
-    // Every chunk is at most the limit plus one serialized appointment.
-    for (const chunk of chunks) expect(Buffer.byteLength(chunk.data)).toBeLessThan(CHUNK_BYTES + 600);
-    expect(chunks.reduce((sum, c) => sum + Buffer.byteLength(c.data), 0)).toBe(record.sizeBytes);
+    expect(record.chunkCount).toBeNull();
+    expect(record.bundleObjectKey).toBe(`patient-exports/${exportId}/1.json`);
+    expect(record.bundleContentType).toBe('application/json');
+    expect(await prisma.patientExportChunk.count({ where: { exportId } })).toBe(0);
 
-    // Sections are paged: storage already holds output by the time a later
-    // page is requested.
-    const seenAtPage: number[] = [];
+    const objects = await memoryObjects();
+    const stored = objects.get(record.bundleObjectKey!);
+    expect(stored).toBeTruthy();
+    expect(stored!.contentType).toBe('application/json');
+    expect(stored!.body.byteLength).toBe(record.sizeBytes);
+    // The bundle is complete, valid JSON and spans multiple writer chunks
+    // (CHUNK_BYTES is small) even though object storage gets one buffer.
+    const parsed = JSON.parse(stored!.body.toString('utf8'));
+    expect(parsed.exportId).toBe(exportId);
+    expect(parsed.sections.appointments.items.length).toBeGreaterThan(3 * PAGE_SIZE);
+
+    const res = await download(alice.token, exportId);
+    expect(res.status).toBe(200);
+    expect(res.body).toBe(stored!.body.toString('utf8'));
+    // The object key is never exposed through the API.
+    const status = await request(app).get(`/patients/me/export/${exportId}`).set('Authorization', `Bearer ${alice.token}`);
+    expect(status.body).not.toContain(record.bundleObjectKey!);
+  });
+
+  it('pages large section histories and stores the complete bundle once', async () => {
+    let pagesSeen = 0;
     const probe = {
       name: 'zz_probe',
       version: 1,
       async *pages() {
         for (let page = 0; page < 4; page += 1) {
-          seenAtPage.push(await prisma.patientExportChunk.count({ where: { exportId: probeExportId } }));
+          pagesSeen += 1;
           yield Array.from({ length: PAGE_SIZE }, (_, i) => ({ page, i, pad: 'p'.repeat(100) }));
         }
       },
@@ -347,8 +373,12 @@ describe('patient data export', () => {
     const probeRequest = await request(app).post('/patients/me/export').set('Authorization', `Bearer ${alice.token}`);
     const probeExportId = probeRequest.body.id as string;
     expect(await patients.processExport(probeExportId, [...patients.listExportSections(), probe])).toBe('ready');
-    expect(seenAtPage[0]).toBeGreaterThan(0);
-    expect(seenAtPage[3]).toBeGreaterThan(seenAtPage[0]);
+    expect(pagesSeen).toBe(4);
+    const record = await prisma.patientExport.findUniqueOrThrow({ where: { id: probeExportId } });
+    const stored = (await memoryObjects()).get(record.bundleObjectKey!);
+    expect(stored).toBeTruthy();
+    const parsed = JSON.parse(stored!.body.toString('utf8'));
+    expect(parsed.sections.zz_probe.items).toHaveLength(4 * PAGE_SIZE);
   });
 
   it('runs each job exactly once even when two workers race for it', async () => {
@@ -377,8 +407,10 @@ describe('patient data export', () => {
       const record = await prisma.patientExport.findUniqueOrThrow({ where: { id: created.body.id } });
       expect(record).toMatchObject({ status: 'failed', failureCode: 'SECTION_FAILED', failedSection: 'zz_failing' });
       expect(record.expiresAt).toBeNull();
+      expect(record.bundleObjectKey).toBeNull();
       expect(JSON.stringify(record)).not.toContain('alice Fullname');
       expect(await prisma.patientExportChunk.count({ where: { exportId: created.body.id } })).toBe(0);
+      expect([...(await memoryObjects()).keys()].filter((key) => key.startsWith(`patient-exports/${created.body.id}/`))).toEqual([]);
 
       const status = await request(app)
         .get(`/patients/me/export/${created.body.id}`)
@@ -415,18 +447,26 @@ describe('patient data export', () => {
     expect(record.attempt).toBe(2);
     // The dead attempt's half-written chunk is never served, and cleanup
     // removes it.
+    expect(record.bundleObjectKey).toBe(`patient-exports/${stale.id}/2.json`);
+    const objects = await memoryObjects();
+    expect(objects.has(record.bundleObjectKey!)).toBe(true);
+    expect(objects.has(`patient-exports/${stale.id}/1.json`)).toBe(false);
     const res = await download(bob.token, stale.id);
     expect(() => JSON.parse(res.body)).not.toThrow();
     await patients.expireExports();
     expect(await prisma.patientExportChunk.count({ where: { exportId: stale.id, attempt: 1 } })).toBe(0);
-    expect(await prisma.patientExportChunk.count({ where: { exportId: stale.id, attempt: 2 } })).toBe(record.chunkCount);
+    expect(objects.has(record.bundleObjectKey!)).toBe(true);
   });
 
   it('refuses downloads at expiry, then cleanup deletes only expired artifacts', async () => {
     const aliceExport = await requestAndGenerate(alice.token);
     const bobExport = await requestAndGenerate(bob.token);
-    const bobChunks = await prisma.patientExportChunk.count({ where: { exportId: bobExport } });
-    expect(bobChunks).toBeGreaterThan(0);
+    const aliceRecord = await prisma.patientExport.findUniqueOrThrow({ where: { id: aliceExport } });
+    const bobRecord = await prisma.patientExport.findUniqueOrThrow({ where: { id: bobExport } });
+    const objects = await memoryObjects();
+    expect(objects.has(aliceRecord.bundleObjectKey!)).toBe(true);
+    expect(objects.has(bobRecord.bundleObjectKey!)).toBe(true);
+    expect(await prisma.patientExportChunk.count({ where: { exportId: bobExport } })).toBe(0);
 
     // Past its deadline but not yet cleaned up: already refused.
     await prisma.patientExport.update({ where: { id: aliceExport }, data: { expiresAt: new Date(Date.now() - 1000) } });
@@ -439,15 +479,17 @@ describe('patient data export', () => {
     const result = await patients.expireExports();
     expect(result.expired).toBeGreaterThanOrEqual(1);
     expect((await prisma.patientExport.findUniqueOrThrow({ where: { id: aliceExport } })).status).toBe('expired');
+    expect(objects.has(aliceRecord.bundleObjectKey!)).toBe(false);
     expect(await prisma.patientExportChunk.count({ where: { exportId: aliceExport } })).toBe(0);
-    // Bob's still-valid export is untouched.
-    expect(await prisma.patientExportChunk.count({ where: { exportId: bobExport } })).toBe(bobChunks);
+    // Bob's still-valid export and object are untouched.
+    expect(objects.has(bobRecord.bundleObjectKey!)).toBe(true);
     expect((await download(bob.token, bobExport)).status).toBe(200);
 
     // Simulating the clock past every TTL expires everything still ready.
     const later = new Date(Date.now() + 25 * 60 * 60 * 1000);
     await patients.expireExports(later);
     expect(await prisma.patientExport.count({ where: { status: 'ready' } })).toBe(0);
+    expect(objects.has(bobRecord.bundleObjectKey!)).toBe(false);
     expect(await prisma.patientExportChunk.count()).toBe(0);
     expect((await download(bob.token, bobExport)).status).toBe(410);
     // Running it again is a no-op.

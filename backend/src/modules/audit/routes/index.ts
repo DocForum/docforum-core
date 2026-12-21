@@ -6,6 +6,7 @@ export const auditRouter = Router();
 
 // Phase 8, issue #43 — admin-only, read-only. There is no write route: events
 // are only ever created by record() inside the transaction they describe.
+auditRouter.get('/audit-events.csv', authenticate, requireRole('admin'), auditController.exportAuditEventsCsv);
 auditRouter.get('/audit-events', authenticate, requireRole('admin'), auditController.listAuditEvents);
 
 // Phase 8, issue #45 — PHI read-access log. Separate routers because the

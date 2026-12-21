@@ -38,6 +38,7 @@ Every route also passes the application middleware, in order:
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
+| `GET /admin/audit-events.csv` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/audit-events` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/access-logs/stats` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/access-logs` | `admin` | `authenticate` | — | — | — |
@@ -312,6 +313,7 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `POST /pharmacy-orders/fulfillments` | `admin, patient` | `authenticate` | yes | — | — |
 | `GET /pharmacy-orders/fulfillments/:id` | _none_ | `authenticate` | — | — | — |
+| `POST /pharmacy-orders/fulfillments/:id/confirm-receipt` | `patient` | `authenticate` | — | — | — |
 | `GET /pharmacy-orders/orders/:orderId/fulfillments` | `admin, patient` | `authenticate` | — | — | — |
 | `PATCH /pharmacy-orders/fulfillments/:id` | `facility` | `authenticate` | yes | — | — |
 | `PATCH /pharmacy-orders/fulfillments/:id/items/:itemId` | `facility` | `authenticate` | yes | — | — |

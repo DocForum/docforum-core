@@ -74,6 +74,9 @@ model FulfillmentRecord {
   rejectionReason FulfillmentRejectionReason?
   // Optional free-text note (max 500 chars) the facility may add.
   rejectionNote   String?                     @db.VarChar(500)
+  // Issue #515 (ADR 0019 Phase B): when the patient (or the expiry job on
+  // their behalf) confirmed receipt of a fulfilled record. Null = unconfirmed.
+  confirmedAt     DateTime?
   createdAt       DateTime                    @default(now())
   updatedAt       DateTime                    @updatedAt
 

@@ -28,6 +28,7 @@ import {
   selectCurrentPrice,
 } from '../pricing';
 import { parseStroopsAmount } from '../../../utils/stroops';
+import { isOpenAt, parseOpeningHours, type OpeningHours } from '../opening-hours';
 import type { CapabilityType, FacilityType } from '@prisma/client';
 
 const MAX_CATALOG_ITEM_CODE_LENGTH = 100;
@@ -103,10 +104,24 @@ export async function getOwnFacilityProfile(userId: string) {
 export async function updateOwnFacilityProfile(
   actor: auditService.AuditActor,
   version: number,
-  input: { name?: string; address?: string; latitude?: number; longitude?: number },
+  input: {
+    name?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+    openingHours?: OpeningHours | null;
+    timeZone?: string | null;
+  },
 ) {
   if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const current = await getOwnFacilityProfile(actor.userId);
+  // A schedule without a time zone cannot be evaluated for openNow; require
+  // the pair to be consistent after applying a partial update (issue #520).
+  const nextOpeningHours = input.openingHours !== undefined ? input.openingHours : parseOpeningHours(current.openingHours);
+  const nextTimeZone = input.timeZone !== undefined ? input.timeZone : current.timeZone;
+  if (nextOpeningHours !== null && nextTimeZone === null) {
+    throw new HttpError('INVALID_TIME_ZONE', 'timeZone is required when openingHours are set.');
+  }
   const updated = await prisma.$transaction(async (tx) => {
     const result = await facilitiesRepo.updateFacilityProfile(current.id, version, input, tx);
     if (!result) return null;
@@ -399,6 +414,10 @@ export interface EligibleFacility {
   /** Current price in smallest units, or null → "price on request". */
   price: { amount: bigint; effectiveFrom: Date } | null;
   priceOnRequest: boolean;
+  /** Weekly opening hours, or null when the facility has not set them. */
+  openingHours: OpeningHours | null;
+  /** IANA time zone used to evaluate openingHours, or null when unset. */
+  timeZone: string | null;
 }
 
 /**
@@ -512,8 +531,10 @@ export async function listEligibleFacilities(input: {
   catalogItemCode?: string;
   asset?: string;
   at?: Date;
+  openNow?: boolean;
 }): Promise<EligibleFacility[]> {
   const at = input.at ?? new Date();
+  const limit = input.limit ?? DEFAULT_LIMIT;
   // A caller that names only the facility type gets the capability that
   // type exists to provide — one map, so creation and matching can't drift.
   const capabilityType =
@@ -525,7 +546,10 @@ export async function listEligibleFacilities(input: {
     detail: input.detail,
     near: input.near,
     radiusKm: input.near ? (input.radiusKm ?? DEFAULT_RADIUS_KM) : undefined,
-    limit: input.limit ?? DEFAULT_LIMIT,
+    // openNow filters after the single read (still one query) and then applies
+    // the caller's limit, so a closed row early in the list cannot hide an
+    // open row later. Normal queries keep the SQL limit.
+    limit: input.openNow ? undefined : limit,
   });
 
   const located = facilities.map((facility) => ({
@@ -536,14 +560,22 @@ export async function listEligibleFacilities(input: {
     distanceKm: facility.distanceKm === null ? null : Number(facility.distanceKm.toFixed(2)),
     price: null as { amount: bigint; effectiveFrom: Date } | null,
     priceOnRequest: true,
+    openingHours: parseOpeningHours(facility.openingHours),
+    timeZone: facility.timeZone,
   }));
 
-  if (!input.catalogItemCode) return located;
+  const eligible = input.openNow
+    ? located
+        .filter((facility) => isOpenAt(facility.openingHours, facility.timeZone, at) === true)
+        .slice(0, limit)
+    : located;
+
+  if (!input.catalogItemCode) return eligible;
 
   const catalogItemCode = assertCatalogItemCode(input.catalogItemCode);
   const asset = assertAsset(input.asset);
   const rows = await facilitiesRepo.findPriceVersionsForFacilities(
-    facilities.map((facility) => facility.id),
+    eligible.map((facility) => facility.facilityId),
     catalogItemCode,
     asset,
     at,
@@ -554,7 +586,7 @@ export async function listEligibleFacilities(input: {
     if (!byFacility.has(row.facilityId)) byFacility.set(row.facilityId, row);
   }
 
-  return located.map((facility) => {
+  return eligible.map((facility) => {
     const row = byFacility.get(facility.facilityId);
     if (!row) return facility;
     return {
