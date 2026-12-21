@@ -496,8 +496,8 @@ describe('doctor day view and appointment status transitions (issue #358)', () =
     // terminal statuses.
     it('sets completedAt exactly once when an appointment is completed, and never for cancelled/no_show', async () => {
       const doctor = await makeDoctor();
-      const completedId = await book(patientOne, (await makeSlot(doctor, '2026-03-18T11:00:00.000Z')).id);
-      const cancelledId = await book(patientOne, (await makeSlot(doctor, '2026-03-18T12:00:00.000Z')).id);
+      const completedId = await book(patientOne, (await makeSlot(doctor, '2026-03-17T09:00:00.000Z')).id);
+      const cancelledId = await book(patientOne, (await makeSlot(doctor, '2026-03-17T10:00:00.000Z')).id);
 
       const before = Date.now();
       const res = await patch(doctor, completedId, 'completed');

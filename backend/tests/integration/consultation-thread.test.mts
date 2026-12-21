@@ -694,7 +694,7 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
         .post(`/consultations/${secondConsultationId}/messages`)
         .set(auth(tokens.patient))
         .send({ body: 'thread should still be open' });
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(201);
 
       // An old completedAt still closes the thread, same rule, new anchor.
       await prisma.appointment.update({
