@@ -285,7 +285,8 @@ describe('query budgets for list endpoints', () => {
         return { scope: 'platform' as const, startDate: day, endDate: day, reason: `query budget closure ${index}` };
       }),
     });
-    adminToken = (await createUser('admin', 'closure-admin')).token;
+    const adminUser = await createUser('admin', 'closure-admin');
+    adminToken = adminUser.token;
 
     // Public doctor search: 50 verified doctors with a specialty and one open
     // slot each, plus the two doctors above. Measured with `limit=1` and
@@ -454,6 +455,19 @@ describe('query budgets for list endpoints', () => {
     for (let index = 0; index < 50; index += 1) {
       await seedDispute(manyPatient.profile.id, manyFacility.profile.id, `many-${index}`);
     }
+
+    // Audit events (admin trail): seeded directly rather than relying on
+    // incidental side effects from the requests above, so the fixture holds
+    // exactly 50 rows regardless of what else in this file happens to log.
+    await prisma.auditEvent.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        actorUserId: adminUser.user.id,
+        actorRole: 'admin' as const,
+        entityType: 'Order',
+        entityId: `query-budget-audit-${runId}-${index}`,
+        action: 'order.viewed',
+      })),
+    });
   }, 240_000);
 
   afterAll(async () => {
@@ -679,7 +693,10 @@ describe('query budgets for list endpoints', () => {
   // made by these read-only list endpoints.
   it('keeps GET /payments/mine constant from 1 to 50 payments', async () => {
     const { one, fifty } = await expectConstantBudget(
-      3,
+      // 1 (auth) + 1 (patient profile) + 3 (paymentIntent is a
+      // protectedDelegate: each call opens its own transaction and issues
+      // two `SET LOCAL`/`set_config` statements before the real query).
+      5,
       (a) => a.get('/payments/mine').set('Authorization', `Bearer ${smallPatientToken}`),
       (a) => a.get('/payments/mine').set('Authorization', `Bearer ${manyPatientToken}`),
     );
@@ -689,7 +706,10 @@ describe('query budgets for list endpoints', () => {
 
   it('keeps GET /payments/facility/ledger constant from 1 to 50 payments', async () => {
     const { one, fifty } = await expectConstantBudget(
-      4,
+      // 1 (auth) + 1 (facility profile) + two separate paymentIntent calls
+      // in parallel (the page query and the aggregate), each a
+      // protectedDelegate transaction costing 3 queries: 2 + 3 + 3.
+      8,
       (a) => a.get('/payments/facility/ledger').set('Authorization', `Bearer ${smallFacilityToken}`),
       (a) => a.get('/payments/facility/ledger').set('Authorization', `Bearer ${manyFacilityToken}`),
     );
@@ -714,7 +734,7 @@ describe('query budgets for list endpoints', () => {
   // by the same small/many profile pair as the rest of the suite.
   it('keeps GET /admin/users constant from 1 to 50 results', async () => {
     const { one, fifty } = await expectConstantBudget(
-      2,
+      3,
       (a) => a.get('/admin/users?limit=1').set('Authorization', `Bearer ${adminToken}`),
       (a) => a.get('/admin/users?limit=50').set('Authorization', `Bearer ${adminToken}`),
     );
