@@ -40,6 +40,8 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1156.0",
     "@docforum/escrow-sdk": "https://github.com/DocForum/docforum-escrow/releases/download/sdk-v0.2.0/docforum-escrow-sdk-0.2.0.tgz",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/sdk-node": "^0.300.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@sendgrid/mail": "^8.1.6",
@@ -55,9 +57,7 @@
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "pino": "^9.13.0",
-    "zod": "^4.6.7",
-    "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/sdk-node": "^0.300.0"
+    "zod": "^4.6.7"
   },
   "overrides": {
     "@prisma/config": {
@@ -65,7 +65,10 @@
     }
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^9.2.0",
+    "@stryker-mutator/vitest-runner": "^9.2.0",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
@@ -73,15 +76,14 @@
     "@types/node": "^26.5.1",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^4.1.11",
+    "compression": "^1.8.2",
     "embedded-postgres": "^18.4.0-beta.17",
     "fast-check": "^3.23.2",
     "prisma": "^7.10.1",
     "supertest": "^7.2.2",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11",
-    "@stryker-mutator/core": "^9.2.0",
-    "@stryker-mutator/vitest-runner": "^9.2.0"
+    "vitest": "^4.1.11"
   },
   "allowScripts": {
     "@embedded-postgres/windows-x64@18.4.0-beta.17": true,

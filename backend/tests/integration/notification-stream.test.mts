@@ -266,4 +266,39 @@ describe('GET /notifications/stream', () => {
     await waitForCount(users.alice.id, 0);
     expect(stream.notificationHub.publish(users.alice.id, { data: 'after-close' })).toBe(0);
   });
+
+  it('SSE stream has no Content-Encoding header (never compressed)', async () => {
+    const res = await connect(users.alice.token);
+    expect(res.headers['content-encoding']).toBeUndefined();
+    res.close();
+  });
+
+  it('large JSON response has Content-Encoding: gzip when client accepts gzip', async () => {
+    const req = http.request(
+      { hostname: '127.0.0.1', port: (server.address() as AddressInfo).port, path: '/doctors', method: 'GET', headers: { 'Accept-Encoding': 'gzip' } },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk: string) => { body += chunk; });
+        res.on('end', () => {
+          // compression middleware sets Content-Encoding: gzip when it compresses
+          expect(res.headers['content-encoding']).toBe('gzip');
+        });
+      },
+    );
+    req.end();
+  });
+
+  it('small JSON response has no Content-Encoding when client accepts gzip', async () => {
+    const req = http.request(
+      { hostname: '127.0.0.1', port: (server.address() as AddressInfo).port, path: '/specialties', method: 'GET', headers: { 'Accept-Encoding': 'gzip' } },
+      (res) => {
+        expect(res.headers['content-encoding']).toBeUndefined();
+        res.on('data', () => {});
+        res.on('end', () => {
+          // small response should not be compressed
+        });
+      },
+    );
+    req.end();
+  });
 });

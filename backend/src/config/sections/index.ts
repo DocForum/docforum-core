@@ -31,6 +31,7 @@ export * from './rateLimit';
 export * from './referrals';
 export * from './securityHeaders';
 export * from './sep10';
+export * from './specialtiesSymptomsCache';
 export * from './server';
 export * from './sessions';
 export * from './tokenPrune';
