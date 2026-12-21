@@ -1,0 +1,3 @@
+Phase 9: batch access-log writes on GET /intake/mine
+([issue #472](https://github.com/DocForum/docforum-core/issues/472)).
+`listMyIntakes` in `backend/src/modules/intake/services/index.ts` replaced the per-record `auditService.recordAccess` loop with a single `auditService.recordAccessMany` call, so the number of `INSERT` statements no longer grows with the patient's intake history. The access-log rows remain identical (same `entityType`, `route`, one row per record). A budget test was added at `backend/tests/integration/query-budgets.test.mts` asserting the query count is constant at 1 and 50 intakes.
