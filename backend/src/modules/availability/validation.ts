@@ -58,7 +58,9 @@ export const generateSlotsSchema = z
 
     // When using hour fields, validate as before
     if (hasStartHour && hasEndHour) {
-      if (data.startHour >= data.endHour) {
+      const startHour = data.startHour!;
+      const endHour = data.endHour!;
+      if (startHour >= endHour) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: 'startHour must be before endHour.',
@@ -66,7 +68,7 @@ export const generateSlotsSchema = z
         });
         return;
       }
-      const windowMinutes = (data.endHour - data.startHour) * 60;
+      const windowMinutes = (endHour - startHour) * 60;
       if (windowMinutes % data.slotLengthMinutes !== 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

@@ -34,18 +34,6 @@ function parseTimeInput(hour: number | string): { hours: number; minutes: number
 }
 
 /**
- * Create a localDateTime string (e.g. "2026-10-22T08:30:00") for a given hour or HH:MM string,
- * interpreted in the doctor's timezone via fromZonedTime.
- */
-function localDateTime(input: number | string): string {
-  const { hours, minutes } = parseTimeInput(input);
-  const localDate = new Date(dateStart.getTime() + hours * 60 * 60 * 1_000 + minutes * 60 * 1_000);
-  const datePart = localDate.toISOString().slice(0, 10);
-  const hourPart = String(localDate.getUTCHours()).padStart(2, '0');
-  return `${datePart}T${hourPart}:00:00`;
-}
-
-/**
  * Pure slot construction, shared by the service and property tests.
  *
  * Remainder behavior (issue #288):
