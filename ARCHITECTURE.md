@@ -361,9 +361,9 @@ writes use the module's service, never the table.
 `POST /consultations/:id/messages` appends (verified email required);
 `GET /consultations/:id/messages?cursor=&limit=` pages oldest-first by
 `(created_at, id)`. A thread stops accepting messages
-`CONSULTATION_THREAD_CLOSE_AFTER_DAYS` (default 7) after `Consultation.createdAt`
-— the close moment used as the completion anchor until `Appointment.completedAt`
-exists; late writes get `409 CONSULTATION_THREAD_CLOSED`. Each append writes a
+`CONSULTATION_THREAD_CLOSE_AFTER_DAYS` (default 7) after `Appointment.completedAt`
+(issue #494; falling back to `Consultation.createdAt` for a row completed
+before that column existed); late writes get `409 CONSULTATION_THREAD_CLOSED`. Each append writes a
 `consultation.message_sent` audit event and an outbox event
 (`consultation.message.created`, payload carries the recipient user id, null for
 a dependent profile) in the same transaction — that outbox row is the Phase 6
