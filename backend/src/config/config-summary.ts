@@ -92,7 +92,7 @@ const PRINTABLE_PATHS = new Set<string>([
   'notifications.email.from',
   'notifications.sms.enabled',
   'notifications.sms.dailyCap',
-  'notifications.openapi.expose',
+  'openapi.expose',
   'objectStorage.driver',
   'objectStorage.bucket',
   'objectStorage.region',
