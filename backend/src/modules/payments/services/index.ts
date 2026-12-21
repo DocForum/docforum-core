@@ -1120,6 +1120,31 @@ function staleFundingCutoff(now: Date): Date {
   return new Date(now.getTime() - config.payments.escrowFundingStaleAfterSeconds * 1000);
 }
 
+/** Count and oldest-item age for intents stuck in `funding` past
+ * `ESCROW_FUNDING_STALE_AFTER_SECONDS` (issue #504). Shares the exact
+ * `staleFundingCutoff` threshold with `reportStuckFundingClaims`, backed by a
+ * single aggregate query. Counts and ages only — no amounts or patient ids. */
+export async function stuckFundingQueueCounts(now = new Date()) {
+  const stats = await paymentsRepo.aggregateStuckFundingIntents(staleFundingCutoff(now));
+  const oldestAgeSeconds = stats.oldestStartedAt
+    ? Math.max(0, Math.floor((now.getTime() - stats.oldestStartedAt.getTime()) / 1000))
+    : null;
+  return { count: stats.count, oldestAgeSeconds };
+}
+
+/** Count and oldest-item age (seconds past `preparedExpiresAt`) for intents
+ * still in `awaiting_signature` after their prepared window elapsed
+ * (issue #504). Matches `expirePrepared` / `findExpiredPreparedIntentIds`'s
+ * `preparedExpiresAt <= now` threshold, backed by a single aggregate query.
+ * Counts and ages only — no amounts or patient ids. */
+export async function expiredPreparedQueueCounts(now = new Date()) {
+  const stats = await paymentsRepo.aggregateExpiredPreparedIntents(now);
+  const oldestAgeSeconds = stats.oldestExpiresAt
+    ? Math.max(0, Math.floor((now.getTime() - stats.oldestExpiresAt.getTime()) / 1000))
+    : null;
+  return { count: stats.count, oldestAgeSeconds };
+}
+
 /** Escrow event types that mean "an escrow now exists" — the contract emits
  * these from `create_escrow`. Matched case-insensitively because the decoder
  * copies the raw topic symbol. */

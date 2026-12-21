@@ -23,6 +23,7 @@ const pg = new EmbeddedPostgres({
   password: 'docforum',
   port: PORT,
   persistent: false,
+  initdbFlags: ['--encoding=UTF8'],
 });
 const databaseUrl = `postgresql://docforum:docforum@localhost:${PORT}/docforum_admin_metrics_test`;
 process.env.DATABASE_URL = databaseUrl;
@@ -35,6 +36,7 @@ const emailedTokens = new Map<string, string>();
 describe('admin overview and success metrics endpoints (issue #359)', () => {
   let app: App;
   let prisma: Prisma;
+  let resetAdminOverviewCache: typeof import('../../src/admin-overview-sections.js').resetAdminOverviewCache;
   let fixtures: typeof import('./helpers/fixtures.mjs');
 
   let adminToken: string;
@@ -56,10 +58,12 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
 
     const appModule = await import('../../src/app.js');
     const dbModule = await import('../../src/db/prisma-client.js');
+    const overviewModule = await import('../../src/admin-overview-sections.js');
     fixtures = (await import('./helpers/fixtures.mjs')) as any;
 
     app = appModule.createApp();
     prisma = dbModule.prisma;
+    resetAdminOverviewCache = overviewModule.resetAdminOverviewCache;
     await fixtures.installEmailCapture(emailedTokens);
 
     // Freeze the clock for deterministic overview age and interval metrics
@@ -189,6 +193,26 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
         oldestAgeSeconds: null,
         drillDownPath: '/doctors?verificationStatus=pending',
       });
+
+      const stuckFundingSection = res.body.sections.find((s: any) => s.key === 'payments-stuck-funding');
+      expect(stuckFundingSection).toEqual({
+        key: 'payments-stuck-funding',
+        label: 'Payment intents stuck in funding',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/payments/intents?status=funding',
+      });
+
+      const expiredPreparedSection = res.body.sections.find((s: any) => s.key === 'payments-stuck-awaiting-signature');
+      expect(expiredPreparedSection).toEqual({
+        key: 'payments-stuck-awaiting-signature',
+        label: 'Payment intents past signature window',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/payments/intents?status=awaiting_signature',
+      });
     });
 
     it('calculates queue count and oldest waiting item age correctly and leaks no PHI', async () => {
@@ -275,6 +299,157 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
       expect(responseString).not.toContain(secretDoctorName);
       expect(responseString).not.toContain(secretDoctorEmail);
       expect(responseString).not.toContain(u1.id);
+    });
+
+    it('reports stuck funding and expired awaiting_signature payment intents without leaking amounts or ids (issue #504)', async () => {
+      const overviewTime = new Date(FIXED_NOW.getTime() + 180_000);
+      vi.setSystemTime(overviewTime);
+      resetAdminOverviewCache();
+
+      const facilityUser = await prisma.user.create({
+        data: userFactory({ role: 'facility' }),
+      });
+      const facility = await prisma.facilityProfile.create({
+        data: { userId: facilityUser.id, name: 'Overview Lab', type: 'lab' },
+      });
+
+      async function createIntentForTest(
+        index: number,
+        data: {
+          status: 'created' | 'funding' | 'awaiting_signature' | 'escrowed';
+          amount: bigint;
+          fundingStartedAt?: Date;
+          preparedExpiresAt?: Date;
+          preparedTxHash?: string;
+        },
+      ) {
+        const slot = await prisma.availabilitySlot.create({
+          data: availabilitySlotFactory(testDoctorProfileId, {
+            startTime: new Date(overviewTime.getTime() + (index + 1) * 3_600_000),
+            endTime: new Date(overviewTime.getTime() + (index + 1) * 3_600_000 + 1_800_000),
+            status: 'booked',
+          }),
+        });
+        const appointment = await prisma.appointment.create({
+          data: appointmentFactory(testPatientProfileId, testDoctorProfileId, slot.id, { status: 'completed' }),
+        });
+        const consultation = await prisma.consultation.create({
+          data: { appointmentId: appointment.id },
+        });
+        const labOrder = await prisma.labOrder.create({
+          data: {
+            consultationId: consultation.id,
+            patientProfileId: testPatientProfileId,
+            orderingDoctorId: testDoctorProfileId,
+            facilityProfileId: facility.id,
+            amountStroops: data.amount,
+            testType: `Panel ${index}`,
+          },
+        });
+        return prisma.paymentIntent.create({
+          data: {
+            labOrderId: labOrder.id,
+            patientProfileId: testPatientProfileId,
+            facilityId: facility.id,
+            amount: data.amount,
+            assetCode: 'XLM',
+            status: data.status,
+            fundingStartedAt: data.fundingStartedAt ?? null,
+            preparedExpiresAt: data.preparedExpiresAt ?? null,
+            preparedTxHash: data.preparedTxHash ?? null,
+          },
+        });
+      }
+
+      // 2 stuck funding intents (past default 900s ESCROW_FUNDING_STALE_AFTER_SECONDS)
+      await createIntentForTest(1, {
+        status: 'funding',
+        amount: 987654321n,
+        fundingStartedAt: new Date(overviewTime.getTime() - 7200 * 1000), // 2h ago (oldest)
+      });
+      await createIntentForTest(2, {
+        status: 'funding',
+        amount: 123456789n,
+        fundingStartedAt: new Date(overviewTime.getTime() - 1800 * 1000), // 30m ago
+      });
+      // 1 fresh funding intent (60s ago < 900s) — must NOT be counted
+      await createIntentForTest(3, {
+        status: 'funding',
+        amount: 555555n,
+        fundingStartedAt: new Date(overviewTime.getTime() - 60 * 1000),
+      });
+
+      // 2 expired awaiting_signature intents (preparedExpiresAt <= overviewTime)
+      await createIntentForTest(4, {
+        status: 'awaiting_signature',
+        amount: 24681357n,
+        preparedExpiresAt: new Date(overviewTime.getTime() - 900 * 1000), // expired 15m ago (oldest)
+        preparedTxHash: 'a'.repeat(64),
+      });
+      await createIntentForTest(5, {
+        status: 'awaiting_signature',
+        amount: 13572468n,
+        preparedExpiresAt: new Date(overviewTime.getTime() - 120 * 1000), // expired 2m ago
+        preparedTxHash: 'b'.repeat(64),
+      });
+      // 1 unexpired awaiting_signature intent — must NOT be counted
+      await createIntentForTest(6, {
+        status: 'awaiting_signature',
+        amount: 444444n,
+        preparedExpiresAt: new Date(overviewTime.getTime() + 300 * 1000),
+        preparedTxHash: 'c'.repeat(64),
+      });
+      // Non-intermediate states — must NOT be counted
+      await createIntentForTest(7, { status: 'created', amount: 333333n });
+      await createIntentForTest(8, { status: 'escrowed', amount: 222222n });
+
+      const res = await request(app)
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.generatedAt).toBe(overviewTime.toISOString());
+
+      const stuckFunding = res.body.sections.find((s: any) => s.key === 'payments-stuck-funding');
+      expect(stuckFunding).toEqual({
+        key: 'payments-stuck-funding',
+        label: 'Payment intents stuck in funding',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 7200,
+        drillDownPath: '/payments/intents?status=funding',
+      });
+
+      const expiredPrepared = res.body.sections.find((s: any) => s.key === 'payments-stuck-awaiting-signature');
+      expect(expiredPrepared).toEqual({
+        key: 'payments-stuck-awaiting-signature',
+        label: 'Payment intents past signature window',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 900,
+        drillDownPath: '/payments/intents?status=awaiting_signature',
+      });
+
+      // No amounts, patient ids, facility ids or tx hashes in the overview response
+      const bodyText = JSON.stringify(res.body);
+      expect(bodyText).not.toContain('987654321');
+      expect(bodyText).not.toContain('24681357');
+      expect(bodyText).not.toContain(testPatientProfileId);
+      expect(bodyText).not.toContain(facility.id);
+      expect(bodyText).not.toContain('a'.repeat(64));
+
+      // Drill-down paths resolve against the admin payment intents endpoint
+      const fundingDrillDown = await request(app)
+        .get(stuckFunding.drillDownPath)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(fundingDrillDown.status).toBe(200);
+      expect(fundingDrillDown.body.items.length).toBeGreaterThanOrEqual(2);
+
+      const awaitingDrillDown = await request(app)
+        .get(expiredPrepared.drillDownPath)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(awaitingDrillDown.status).toBe(200);
+      expect(awaitingDrillDown.body.items.length).toBeGreaterThanOrEqual(2);
     });
   });
 
