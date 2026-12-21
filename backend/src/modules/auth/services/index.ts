@@ -64,7 +64,7 @@ export type { TwoFactorEnrolment, TwoFactorSetup, TwoFactorStatus } from './two-
  * read the identity tables directly across the module boundary. */
 export async function getNotificationRecipient(userId: string) {
   const user = await findUserById(userId);
-  return user ? { email: user.email, phone: user.phone } : null;
+  return user ? { email: user.email, phone: user.phone, locale: user.locale ?? 'en' } : null;
 }
 
 // Password reset (Phase 8 #33) lives in its own file; re-exported here so
