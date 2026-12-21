@@ -391,10 +391,13 @@ describe('query budgets for list endpoints', () => {
 
   it('keeps GET /intake/mine constant from 1 to 50 intakes', async () => {
     const { one, fifty } = await expectConstantBudget(
-      5,
+      4,
       (a) => a.get('/intake/mine').set('Authorization', `Bearer ${smallPatientToken}`),
       (a) => a.get('/intake/mine').set('Authorization', `Bearer ${manyPatientToken}`),
     );
+    // Budget is constant at 4 regardless of intake count (batched access log write).
+    expect(one.queries).toBe(4);
+    expect(fifty.queries).toBe(4);
   });
 
   it('keeps GET /referrals/incoming constant as the page grows', async () => {
