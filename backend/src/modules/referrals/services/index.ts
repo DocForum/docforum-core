@@ -25,13 +25,6 @@ import { decryptField, encryptField, isEncrypted } from '../../../utils/field-en
 import { evaluateReferralLoop, LoopGuardError, REFERRAL_MAX_HOPS } from '../loop';
 import { selectLeastLoaded } from '../routing';
 
-/** How many referral-origin no-shows it takes to give up on a referral
- * (PRD §8.2.3: "repeated no-shows → expired"). Two is a deliberately
- * boring v1 default, not a tuned threshold — revisit when real no-show
- * data exists. Lives here, not in config, so the cascade and its tests
- * read from one place. */
-export const NO_SHOW_EXPIRY_THRESHOLD = 2;
-
 export interface ReferralTargetInput {
   /** Explicit recipient. When omitted, `targetSpecialtyId` is required and
    * routing picks a doctor (issue #6, docs/adr/0008). */
@@ -643,7 +636,7 @@ export async function listIncoming(userId: string, filters: IncomingReferralFilt
  *               cancelled appointment keeps its own referralId link, so
  *               history survives the resultingAppointmentId being cleared
  *   no_show   → noShowCount++, referral back to `pending`; once the count
- *               reaches NO_SHOW_EXPIRY_THRESHOLD the referral is
+ *               reaches `config.referrals.noShowExpiryThreshold` the referral is
  *               `expired` instead, with referringDoctorNotifiedAt set —
  *               the flag the referring doctor's view reads (Phase 6 can
  *               later turn it into a real notification)
@@ -691,7 +684,7 @@ export async function applyAppointmentOutcome(
   }
 
   const noShowCount = referral.noShowCount + 1;
-  if (noShowCount >= NO_SHOW_EXPIRY_THRESHOLD) {
+  if (noShowCount >= config.referrals.noShowExpiryThreshold) {
     await referralsRepo.updateReferralConditional(db, stillAccepted, {
       status: 'expired',
       noShowCount,
