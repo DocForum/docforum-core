@@ -39,6 +39,7 @@ export default defineConfig({
       { text: 'Architecture', link: '/architecture/overview' },
       { text: 'API', link: '/api/reference' },
       { text: 'Roadmap', link: '/roadmap/core' },
+      { text: 'Glossary', link: '/glossary' },
       { text: 'Runbooks', link: '/runbooks/escrow-event-alerts' },
       { text: 'Repos', link: '/repos/core' },
     ],
