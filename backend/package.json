@@ -63,7 +63,8 @@
   "overrides": {
     "@prisma/config": {
       "effect": "^3.22.1"
-    }
+    },
+    "mysql2": "^3.27.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
