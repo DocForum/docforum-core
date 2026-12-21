@@ -22,15 +22,15 @@ export async function createMyIntake(actor: auditService.AuditActor, input: Crea
 export async function listMyIntakes(userId: string) {
   const patient = await patientsService.getMyPatientProfile(userId);
   const records = await intakeRepo.findIntakesForPatient(patient.id);
-  for (const record of records) {
-    auditService.recordAccess({
+  auditService.recordAccessMany(
+    records.map((record) => ({
       accessedBy: userId,
       patientProfileId: patient.id,
       entityType: 'IntakeForm',
       entityId: record.id,
       route: 'GET /intake/mine',
-    });
-  }
+    })),
+  );
   return records.map((record) => ({ ...record, freeTextNotes: decryptField(record.freeTextNotes) ?? null }));
 }
 
