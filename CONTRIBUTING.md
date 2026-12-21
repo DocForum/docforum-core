@@ -83,6 +83,10 @@ what depends on what, and what's deliberately not yet scoped (and why).
 
 - Run `node scripts/check-module-boundaries.mjs` to verify no new module
   boundary violations are introduced. This check is also run in CI.
+-
+- Docs: see [i18n contributor guide](src/i18n/README.md) for message catalogue
+  layout, key naming (`errors.<CODE>`, `notifications.<name>.subject|body`),
+  ICU syntax, and CI checks (`npm run i18n:check`, `npm run notifications:check`).
 
 If your change involves Prisma schema modifications, ensure the drift check
 (`node scripts/check-migration-drift.mjs`) passes, and that a migration
