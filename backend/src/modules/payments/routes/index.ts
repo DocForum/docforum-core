@@ -10,6 +10,8 @@ paymentsRouter.get('/mine', authenticate, requireRole('patient'), paymentsContro
 paymentsRouter.get('/facility/ledger', authenticate, requireRole('facility'), paymentsController.listFacilityLedger);
 // Issue #329: the same ledger as a streamed CSV download.
 paymentsRouter.get('/facility/ledger.csv', authenticate, requireRole('facility'), paymentsController.exportFacilityLedgerCsv);
+// Issue #528: per-month, per-asset, per-status totals for the same ledger.
+paymentsRouter.get('/facility/ledger/summary', authenticate, requireRole('facility'), paymentsController.getFacilityLedgerSummary);
 
 // Facility manages its own payout wallet.
 paymentsRouter.post(

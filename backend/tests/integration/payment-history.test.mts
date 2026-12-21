@@ -34,6 +34,7 @@ describe('payment history and facility ledger APIs', () => {
     status: 'created' | 'escrowed' | 'released' | 'refunded';
     amountStroops: bigint;
     createdAt: Date;
+    assetCode?: string;
   }) {
     const order = await createOrderFixture(prisma, {
       patientProfileId: input.patientProfileId,
@@ -49,7 +50,7 @@ describe('payment history and facility ledger APIs', () => {
         facilityId: input.facilityId,
         status: input.status,
         amount: input.amountStroops,
-        assetCode: 'XLM',
+        assetCode: input.assetCode ?? 'XLM',
         createdAt: input.createdAt,
         ...(input.status === 'escrowed' || input.status === 'released' || input.status === 'refunded'
           ? { escrowId: input.amountStroops + 1n, stellarTxHash: 'a'.repeat(64), sorobanContractId: 'C'.repeat(56) }
@@ -175,6 +176,80 @@ describe('payment history and facility ledger APIs', () => {
       .set('Authorization', `Bearer ${facilityB.token}`);
     expect(otherFacility.body.items).toHaveLength(1);
     expect(otherFacility.body.totals[0].escrowed).toBe('900');
+  });
+
+  it('returns UTC monthly ledger totals per asset and status, exact and facility-scoped', async () => {
+    const base = { patientProfileId: patientA.id, facilityId: facilityA.id };
+    const fixtures = await Promise.all([
+      createIntent({ ...base, status: 'escrowed', amountStroops: 10_000_000n, createdAt: new Date('2026-01-15T10:00:00.000Z') }),
+      createIntent({ ...base, status: 'released', amountStroops: 20_000_000n, createdAt: new Date('2026-01-20T10:00:00.000Z') }),
+      createIntent({ ...base, status: 'released', amountStroops: 5n, createdAt: new Date('2026-01-31T23:59:59.000Z') }),
+      createIntent({ ...base, status: 'released', amountStroops: 12_345_678_901n, createdAt: new Date('2026-01-10T00:00:00.000Z'), assetCode: 'USDC' }),
+      createIntent({ ...base, status: 'refunded', amountStroops: 30_000_000n, createdAt: new Date('2026-02-10T12:00:00.000Z') }),
+      createIntent({ ...base, status: 'escrowed', amountStroops: 9_007_199_254_740_993n, createdAt: new Date('2026-02-28T23:59:59.999Z'), assetCode: 'USDC' }),
+      createIntent({ patientProfileId: patientB.id, facilityId: facilityB.id, status: 'released', amountStroops: 999_999_999n, createdAt: new Date('2026-01-15T10:00:00.000Z') }),
+    ]);
+    try {
+      const response = await request(app)
+        .get('/payments/facility/ledger/summary?from=2026-01-01&to=2026-02-28')
+        .set('Authorization', `Bearer ${facilityA.token}`);
+      expect(response.status).toBe(200);
+      expect(response.body.from).toBe('2026-01-01T00:00:00.000Z');
+      expect(response.body.to).toBe('2026-02-28T23:59:59.999Z');
+      expect(response.body.months).toEqual([
+        {
+          month: '2026-01',
+          assets: [
+            {
+              asset: { type: 'issued', code: 'USDC' },
+              escrowed: { smallestUnit: '0', decimal: '0.0000000' },
+              released: { smallestUnit: '12345678901', decimal: '1234.5678901' },
+              refunded: { smallestUnit: '0', decimal: '0.0000000' },
+            },
+            {
+              asset: { type: 'native', code: 'XLM' },
+              escrowed: { smallestUnit: '10000000', decimal: '1.0000000' },
+              released: { smallestUnit: '20000005', decimal: '2.0000005' },
+              refunded: { smallestUnit: '0', decimal: '0.0000000' },
+            },
+          ],
+        },
+        {
+          month: '2026-02',
+          assets: [
+            {
+              asset: { type: 'issued', code: 'USDC' },
+              escrowed: { smallestUnit: '9007199254740993', decimal: '900719925.4740993' },
+              released: { smallestUnit: '0', decimal: '0.0000000' },
+              refunded: { smallestUnit: '0', decimal: '0.0000000' },
+            },
+            {
+              asset: { type: 'native', code: 'XLM' },
+              escrowed: { smallestUnit: '0', decimal: '0.0000000' },
+              released: { smallestUnit: '0', decimal: '0.0000000' },
+              refunded: { smallestUnit: '30000000', decimal: '3.0000000' },
+            },
+          ],
+        },
+      ]);
+
+      const other = await request(app)
+        .get('/payments/facility/ledger/summary?from=2026-01-01&to=2026-02-28')
+        .set('Authorization', `Bearer ${facilityB.token}`);
+      expect(other.status).toBe(200);
+      expect(other.body.months).toHaveLength(1);
+      expect(JSON.stringify(other.body)).toContain('999999999');
+      expect(JSON.stringify(other.body)).not.toContain('12345678901');
+    } finally {
+      await prisma.paymentIntent.deleteMany({ where: { id: { in: fixtures.map((row) => row.id) } } });
+    }
+  });
+
+  it('validates and caps the ledger summary range and role', async () => {
+    expect((await request(app).get('/payments/facility/ledger/summary').set('Authorization', `Bearer ${patientA.token}`)).status).toBe(403);
+    expect((await request(app).get('/payments/facility/ledger/summary?from=2026-02-01&to=2026-01-01').set('Authorization', `Bearer ${facilityA.token}`)).status).toBe(400);
+    expect((await request(app).get('/payments/facility/ledger/summary?from=2024-01-01&to=2026-02-28').set('Authorization', `Bearer ${facilityA.token}`)).status).toBe(400);
+    expect((await request(app).get('/payments/facility/ledger/summary?limit=5').set('Authorization', `Bearer ${facilityA.token}`)).status).toBe(400);
   });
 
   it('rejects cross-role access and invalid query filters', async () => {
