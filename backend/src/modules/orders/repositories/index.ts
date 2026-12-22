@@ -170,6 +170,21 @@ export function listUnacknowledgedResults(input: {
   });
 }
 
+/** Notification context for an attached lab result (issue #445): the result's
+ * abnormality and the lab order's patient/ordering doctor ids. Ids and code
+ * only, never clinical detail. */
+export function findLabResultNotificationContext(labResultId: string) {
+  return prisma.labResult.findUnique({
+    where: { id: labResultId },
+    select: {
+      id: true,
+      labOrderId: true,
+      abnormality: true,
+      labOrder: { select: { patientProfileId: true, orderingDoctorId: true } },
+    },
+  });
+}
+
 /** Login user id for a doctor profile — the address of the abnormal-result
  * notification. Id only, never clinical data. */
 export function findDoctorUserId(doctorProfileId: string) {

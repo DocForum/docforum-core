@@ -1,0 +1,3 @@
+Phase 6: admin endpoint to requeue a dead-lettered outbox event
+([issue #447](https://github.com/DocForum/docforum-core/issues/447)).
+`POST /admin/outbox/dead-letters/:id/requeue` moves one `dead` `OutboxEvent` back to `pending` with `attempts` reset, `availableAt` set to now and `deadLetteredAt` cleared, using a conditional UPDATE on `status = 'dead'` and an `outbox_event.requeued` `AuditEvent` in the same transaction. Answers 404 for an unknown id and 409 when the row is not dead; the event payload is never returned. New error codes `OUTBOX_EVENT_NOT_FOUND` / `OUTBOX_EVENT_NOT_DEAD` (regenerated `docs/api/error-catalogue.md`). Integration tests cover success, 404, 409, concurrent requeues and dispatcher pickup. No schema change.

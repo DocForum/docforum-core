@@ -469,3 +469,10 @@ This page is generated — edit the catalogue and run
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
 | `LAB_TEST_NOT_FOUND` | 404 | No lab test matches the catalog code. | Pick a code from the lab test catalogue. |
+
+## Events and outbox
+
+| Code | HTTP | Meaning | Client guidance |
+|---|---|---|---|
+| `OUTBOX_EVENT_NOT_DEAD` | 409 | The event is not in the dead state (it was already requeued or is still pending). | Re-read the dead-letter list; no action is needed for a row that is no longer dead. |
+| `OUTBOX_EVENT_NOT_FOUND` | 404 | No outbox event matches the identifier. | Check the event id against GET /admin/outbox/dead-letters. |

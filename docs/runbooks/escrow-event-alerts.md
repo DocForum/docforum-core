@@ -248,8 +248,6 @@ assumed:
 - No acknowledgement or resolution workflow. `unmatched` is terminal and there is
   no way to mark an event handled, so the endpoint's unmatched count grows
   forever. Triage time has to be tracked outside it.
-- No requeue. A dead-lettered event is not replayable through the API; there is
-  no admin endpoint for it.
 - No durable alert record. Nothing is written for the alert itself — `alertedAt`
   is the only evidence it was sent, and it does not say where.
 - No funding switch for in-flight or already-escrowed payments. The feature flag
