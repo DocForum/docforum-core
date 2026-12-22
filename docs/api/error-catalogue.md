@@ -124,6 +124,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `DEPENDENT_HAS_RECORDS` | 409 | A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent. | Keep the dependent profile; profiles with records cannot be deleted. |
 | `DEPENDENT_NOT_A_MINOR` | 400 | A guardianship was requested for someone at or over the age of majority. | Have the adult create their own account. |
 | `EXPORT_EXPIRED` | 410 | The export bundle passed its retention window and was deleted. | Request a new export. |
 | `EXPORT_NOT_FOUND` | 404 | No export job matches the identifier for this patient. | Request a new export. |

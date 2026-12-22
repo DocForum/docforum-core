@@ -33,6 +33,7 @@ export const SYSTEM_ACTOR: AuditActor = { userId: null, role: null, requestId: n
 export type AuditEntityType =
   | 'Appointment'
   | 'DoctorProfile'
+  | 'PatientProfile'
   | 'PaymentIntent'
   | 'Consultation'
   | 'Prescription'

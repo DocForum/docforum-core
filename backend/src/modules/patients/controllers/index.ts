@@ -1,8 +1,14 @@
 import type { Request, Response } from 'express';
 import { once } from 'node:events';
 import * as patientsService from '../services';
-import { createDependentSchema, deleteAccountSchema, updatePatientProfileSchema } from '../validation';
+import {
+  createDependentSchema,
+  deleteAccountSchema,
+  updateDependentSchema,
+  updatePatientProfileSchema,
+} from '../validation';
 import { HttpError } from '../../../http-error';
+import { auditActor } from '../../../middleware/request-id';
 import { getParam } from '../../../request-params';
 import { LoginThrottledError } from '../../auth/services';
 import { expectedVersion, setVersionEtag } from '../../../middleware/optimistic-concurrency';
@@ -90,10 +96,30 @@ export async function createDependent(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const input = createDependentSchema.parse(req.body ?? {});
   const dependent = await patientsService.createMyDependent(req.user.id, input);
+  setVersionEtag(res, 1);
   res.status(201).json(dependent);
 }
 
 export async function listDependents(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   res.status(200).json(await patientsService.listMyDependents(req.user.id));
+}
+
+export async function updateDependent(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const input = updateDependentSchema.parse(req.body ?? {});
+  const dependent = await patientsService.updateMyDependent(
+    auditActor(req),
+    getParam(req, 'patientProfileId'),
+    expectedVersion(req),
+    input,
+  );
+  setVersionEtag(res, dependent.version);
+  res.status(200).json(dependent);
+}
+
+export async function deleteDependent(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  await patientsService.deleteMyDependent(auditActor(req), getParam(req, 'patientProfileId'));
+  res.status(204).send();
 }
