@@ -16,9 +16,11 @@ import {
 } from '../validation';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
+import { createHash } from 'node:crypto';
 import { auditActor } from '../../../middleware/request-id';
 import { expectedVersion, setVersionEtag } from '../../../middleware/optimistic-concurrency';
 import { config } from '../../../config';
+import { setPublicCacheHeaders } from '../../../middleware/security-headers';
 
 export async function getMe(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
@@ -48,8 +50,17 @@ export async function revokeCalendarFeed(req: Request, res: Response) {
   res.status(204).end();
 }
 
-export async function listSpecialties(_req: Request, res: Response) {
-  res.status(200).json(await doctorsService.listSpecialties());
+export async function listSpecialties(req: Request, res: Response) {
+  const specialties = await doctorsService.listSpecialties();
+  const etag = `"${createHash('md5').update(specialties.map((s) => s.name + s.slug).sort().join(',')).digest('hex')}"`;
+
+  const ifNoneMatch = req.headers['if-none-match'] as string | undefined;
+  if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {
+    return res.status(304).end();
+  }
+
+  setPublicCacheHeaders(req, res, config.specialtiesSymptomsCacheMaxAgeSeconds, etag);
+  res.status(200).json(specialties);
 }
 
 export async function listAdminSpecialties(_req: Request, res: Response) {
@@ -125,7 +136,22 @@ export async function retireSpecialty(req: Request, res: Response) {
 
 export async function listSymptoms(req: Request, res: Response) {
   const query = symptomAutocompleteQuerySchema.parse(req.query);
-  res.status(200).json(await doctorsService.searchSymptoms(query));
+  const symptoms = await doctorsService.searchSymptoms(query);
+
+  const queryString = Object.entries(query)
+    .filter(([key]) => key !== 'limit')
+    .map(([key, value]) => `${key}=${value}`)
+    .sort()
+    .join('&');
+  const etag = `"${createHash('md5').update(queryString).digest('hex')}"`;
+
+  const ifNoneMatch = req.headers['if-none-match'] as string | undefined;
+  if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {
+    return res.status(304).end();
+  }
+
+  setPublicCacheHeaders(req, res, config.specialtiesSymptomsCacheMaxAgeSeconds, etag);
+  res.status(200).json(symptoms);
 }
 
 export async function listAdminSymptoms(_req: Request, res: Response) {
