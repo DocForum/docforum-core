@@ -104,6 +104,20 @@ export function expireStalePendingReferrals(db: DbClient, cutoff: Date, now: Dat
 }
 
 /**
+ * Issue #506: count and oldest `updatedAt` of pending referrals whose last
+ * state change is older than `cutoff`. Uses `updatedAt` for the same reason
+ * the expiry sweep does: a referral returned to `pending` starts a fresh
+ * waiting period. One aggregate query; no row identifiers leave the module.
+ */
+export function findStalePendingReferralStats(db: DbClient, cutoff: Date) {
+  return db.referral.aggregate({
+    where: { status: 'pending', updatedAt: { lt: cutoff } },
+    _count: { _all: true },
+    _min: { updatedAt: true },
+  });
+}
+
+/**
  * Issue #534: pending referrals within the reminder window of their TTL
  * deadline that have not been reminded yet. `reminderCutoff` is
  * `now - (pendingTtlDays - expiryReminderDays)` — the same shape as the
