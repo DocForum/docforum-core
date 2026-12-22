@@ -273,32 +273,26 @@ describe('GET /notifications/stream', () => {
     res.close();
   });
 
-  it('large JSON response has Content-Encoding: gzip when client accepts gzip', async () => {
-    const req = http.request(
-      { hostname: '127.0.0.1', port: (server.address() as AddressInfo).port, path: '/doctors', method: 'GET', headers: { 'Accept-Encoding': 'gzip' } },
-      (res) => {
-        let body = '';
-        res.on('data', (chunk: string) => { body += chunk; });
-        res.on('end', () => {
-          // compression middleware sets Content-Encoding: gzip when it compresses
-          expect(res.headers['content-encoding']).toBe('gzip');
-        });
-      },
-    );
-    req.end();
+  /** One plain GET that resolves with the response headers once the body is drained. */
+  function getHeaders(pathname: string, headers: http.OutgoingHttpHeaders): Promise<http.IncomingHttpHeaders> {
+    return new Promise((resolve, reject) => {
+      const req = http.get(`${baseUrl}${pathname}`, { headers }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.headers));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+    });
+  }
+
+  it('compresses a response above the threshold when the client accepts gzip', async () => {
+    // The OpenAPI document (~80 KB) is well above the 1 KB default threshold.
+    const headers = await getHeaders('/openapi.json', { 'Accept-Encoding': 'gzip' });
+    expect(headers['content-encoding']).toBe('gzip');
   });
 
-  it('small JSON response has no Content-Encoding when client accepts gzip', async () => {
-    const req = http.request(
-      { hostname: '127.0.0.1', port: (server.address() as AddressInfo).port, path: '/specialties', method: 'GET', headers: { 'Accept-Encoding': 'gzip' } },
-      (res) => {
-        expect(res.headers['content-encoding']).toBeUndefined();
-        res.on('data', () => {});
-        res.on('end', () => {
-          // small response should not be compressed
-        });
-      },
-    );
-    req.end();
+  it('leaves a response below the threshold uncompressed when the client accepts gzip', async () => {
+    const headers = await getHeaders('/health', { 'Accept-Encoding': 'gzip' });
+    expect(headers['content-encoding']).toBeUndefined();
   });
 });

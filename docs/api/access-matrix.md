@@ -22,8 +22,7 @@ handlers Express cannot name, which appear as `(anonymous)`.
 
 Every route also passes the application middleware, in order:
 
-`requestId`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `compression`, `(anonymous)`, `(anonymous)`, `errorHandler`
-`requestId`, `requestLogMiddleware`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `(anonymous)`, `(anonymous)`, `errorHandler`
+`requestId`, `requestLogMiddleware`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `compression`, `(anonymous)`, `(anonymous)`, `errorHandler`
 
 
 ## Application routes

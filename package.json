@@ -1,7 +1,0 @@
-{
-  "devDependencies": {
-    "@types/compression": "^1.8.1",
-    "compression": "^1.8.2",
-    "docforum-core-backend": "file:backend"
-  }
-}
