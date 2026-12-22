@@ -117,31 +117,49 @@ describe('doctor schedule & availability guard rails (issues #288, #289, #290, #
 
   it('accepts HH:MM start and end times for slot generation (issue #492)', async () => {
     const doctor = await fixtures.makeDoctor(app, prisma, emailedTokens, runId);
+    // Pin the zone so the expected instants are fixed: Africa/Lagos is UTC+1
+    // all year, so local 08:30-12:30 is 07:30Z-11:30Z.
+    await prisma.doctorProfile.update({ where: { id: doctor.profileId }, data: { timeZone: 'Africa/Lagos' } });
 
-    // Generate slots for a half-hour window: 08:30-12:30
-    const halfDayRes = await request(app)
+    const generateRes = await request(app)
       .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
       .set('Authorization', `Bearer ${doctor.accessToken}`)
-      .send({
-        date: slotDay,
-        startTime: '08:30',
-        endTime: '12:30',
-        slotLengthMinutes: 30,
-      });
-    expect(halfDayRes.status).toBe(201);
-    expect(halfDayRes.body.created).toBe(8);
+      .send({ date: slotDay, startTime: '08:30', endTime: '12:30', slotLengthMinutes: 30 });
+    expect(generateRes.status).toBe(201);
+    expect(generateRes.body.created).toBe(8);
 
-    // Verify the generated slots cover the 08:30-12:30 window
     const slotsRes = await request(app)
       .get(`/availability/doctors/${doctor.profileId}/slots`)
-      .query({
-        from: `${slotDay}T00:00:00.000Z`,
-        to: `${slotDay}T23:59:59.000Z`,
-      });
-    expect(slotsRes.body.length).toBe(8);
-    // Check slots start at 08:30 and end at 12:30
-    expect(slotsRes.body[0].startTime).toContain('T08:30:00');
-    expect(slotsRes.body[7].endTime).toContain('T12:30:00');
+      .query({ from: `${slotDay}T00:00:00.000Z`, to: `${slotDay}T23:59:59.000Z` });
+    expect(slotsRes.status).toBe(200);
+    expect(slotsRes.body).toHaveLength(8);
+    expect(slotsRes.body[0].startTime).toBe(`${slotDay}T07:30:00.000Z`);
+    expect(slotsRes.body[7].endTime).toBe(`${slotDay}T11:30:00.000Z`);
+
+    // Re-running the same window is idempotent, as with whole hours.
+    const rerun = await request(app)
+      .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
+      .set('Authorization', `Bearer ${doctor.accessToken}`)
+      .send({ date: slotDay, startTime: '08:30', endTime: '12:30', slotLengthMinutes: 30 });
+    expect(rerun.status).toBe(201);
+    expect(rerun.body.created).toBe(0);
+    expect(rerun.body.skippedOverlapping).toBe(8);
+  });
+
+  it('rejects a slot-generation body that mixes hour and HH:MM fields (issue #492)', async () => {
+    const doctor = await fixtures.makeDoctor(app, prisma, emailedTokens, runId);
+
+    const bothRes = await request(app)
+      .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
+      .set('Authorization', `Bearer ${doctor.accessToken}`)
+      .send({ date: slotDay, startHour: 8, endHour: 12, startTime: '08:30', endTime: '12:30', slotLengthMinutes: 30 });
+    expect(bothRes.status).toBe(400);
+
+    const offGridRes = await request(app)
+      .post(`/availability/doctors/${doctor.profileId}/slots/generate`)
+      .set('Authorization', `Bearer ${doctor.accessToken}`)
+      .send({ date: slotDay, startTime: '08:32', endTime: '12:32', slotLengthMinutes: 30 });
+    expect(offGridRes.status).toBe(400);
   });
 
   it('filters open slots by date range and clamps past from (issue #289)', async () => {

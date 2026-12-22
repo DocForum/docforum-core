@@ -5,24 +5,34 @@ import { buildSlotRanges } from '../../src/modules/availability/slot-generation'
 const seed = Number(process.env.PROPERTY_TEST_SEED ?? 424242);
 const numRuns = Number(process.env.PROPERTY_TEST_RUNS ?? 300);
 
+// Issue #492: windows start and end on a 5-minute grid, not only on the hour.
+// `startMinute` is minutes after local midnight (00:00-23:55); `spanMinutes`
+// is up to 8 hours, clamped so the window ends by 24:00.
+const startMinuteArb = fc.integer({ min: 0, max: 287 }).map((step) => step * 5);
+const spanMinutesArb = fc.integer({ min: 1, max: 96 }).map((step) => step * 5);
+const hhmm = (minuteOfDay: number) =>
+  `${String(Math.floor(minuteOfDay / 60)).padStart(2, '0')}:${String(minuteOfDay % 60).padStart(2, '0')}`;
+
 describe('slot generation properties', () => {
   it('keeps generated slots in range, non-overlapping, and exactly the requested duration', () => {
     fc.assert(fc.property(
-      fc.integer({ min: 0, max: 23 }),
-      fc.integer({ min: 1, max: 8 }),
+      startMinuteArb,
+      spanMinutesArb,
       fc.integer({ min: 1, max: 120 }),
-      (startHour, span, slotLengthMinutes) => {
-        const endHour = Math.min(24, startHour + span);
+      (startMinute, span, slotLengthMinutes) => {
+        const endMinute = Math.min(24 * 60, startMinute + span);
         const input = {
           doctorProfileId: 'doctor-property-fixture',
           date: '2026-10-22',
-          startHour,
-          endHour,
+          startTime: hhmm(startMinute),
+          endTime: hhmm(endMinute),
           slotLengthMinutes,
         };
         const slots = buildSlotRanges(input);
-        const lower = Date.parse(`${input.date}T00:00:00.000Z`) + startHour * 60 * 60_000;
-        const upper = Date.parse(`${input.date}T00:00:00.000Z`) + endHour * 60 * 60_000;
+        const lower = Date.parse(`${input.date}T00:00:00.000Z`) + startMinute * 60_000;
+        const upper = Date.parse(`${input.date}T00:00:00.000Z`) + endMinute * 60_000;
+        // Every whole slot that fits is generated: none is dropped early.
+        expect(slots).toHaveLength(Math.floor((endMinute - startMinute) / slotLengthMinutes));
         const duration = slotLengthMinutes * 60_000;
 
         for (const slot of slots) {
@@ -44,15 +54,15 @@ describe('slot generation properties', () => {
 
   it('is idempotent when generated slot starts already exist', () => {
     fc.assert(fc.property(
-      fc.integer({ min: 0, max: 23 }),
-      fc.integer({ min: 1, max: 8 }),
+      startMinuteArb,
+      spanMinutesArb,
       fc.integer({ min: 1, max: 180 }),
-      (startHour, span, slotLengthMinutes) => {
+      (startMinute, span, slotLengthMinutes) => {
         const input = {
           doctorProfileId: 'doctor-property-fixture',
           date: '2026-10-22',
-          startHour,
-          endHour: Math.min(24, startHour + span),
+          startTime: hhmm(startMinute),
+          endTime: hhmm(Math.min(24 * 60, startMinute + span)),
           slotLengthMinutes,
         };
         const first = buildSlotRanges(input);
@@ -60,6 +70,24 @@ describe('slot generation properties', () => {
         expect(second).toEqual([]);
       },
     ), { seed: seed + 1, numRuns });
+  });
+
+  it('gives identical slots for the whole-hour shape and its HH:MM equivalent, DST days included (issue #492)', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 0, max: 23 }),
+      fc.integer({ min: 1, max: 8 }),
+      fc.integer({ min: 1, max: 120 }),
+      fc.constantFrom('UTC', 'Africa/Lagos', 'America/New_York', 'Europe/London', 'Asia/Kolkata'),
+      // An ordinary day, and the 2027 spring-forward and fall-back days for the US and the UK.
+      fc.constantFrom('2026-10-22', '2027-03-14', '2027-03-28', '2027-10-31', '2027-11-07'),
+      (startHour, span, slotLengthMinutes, timeZone, date) => {
+        const endHour = Math.min(24, startHour + span);
+        const shared = { doctorProfileId: 'doctor-property-fixture', date, slotLengthMinutes, timeZone };
+        const byHour = buildSlotRanges({ ...shared, startHour, endHour });
+        const byTime = buildSlotRanges({ ...shared, startTime: hhmm(startHour * 60), endTime: hhmm(endHour * 60) });
+        expect(byTime).toEqual(byHour);
+      },
+    ), { seed: seed + 4, numRuns });
   });
 
   it('rejects calendar dates that JavaScript would otherwise normalize', () => {
@@ -147,6 +175,6 @@ describe('slot generation properties', () => {
           }
         }
       },
-    ), { seed: seed + 3, numRuns: 100 });
+    ), { seed: seed + 2, numRuns: 100 });
   });
 });
