@@ -57,3 +57,11 @@ export function localizedErrorMessage(locale: Locale, code: string | undefined, 
   const key = `errors.${code}`;
   return catalogs[locale][key] ? formatMessage(locale, key) : fallback;
 }
+
+/** The language `localizedErrorMessage` actually answers `code` in: a code
+ * with no catalogue entry, or none in the requested locale, falls back to
+ * English, so a caller can label the response with the truth, not the ask. */
+export function errorMessageLocale(locale: Locale, code: string | undefined): Locale {
+  const key = code ? `errors.${code}` : undefined;
+  return key && catalogs[locale][key] ? locale : 'en';
+}

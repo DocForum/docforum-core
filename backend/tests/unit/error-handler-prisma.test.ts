@@ -5,15 +5,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { errorHandler, PRISMA_CLIENT_ERRORS } from '../../src/middleware/error-handler';
-import { ERROR_CATALOGUE } from '../../src/error-catalogue';
+import { ERROR_CATALOGUE, type ErrorCode } from '../../src/error-catalogue';
+import { HttpError } from '../../src/http-error';
+import fr from '../../src/i18n/messages/fr.json';
 
 function run(err: unknown, headers: Record<string, string> = {}) {
   const log = { warn: vi.fn(), error: vi.fn() };
   const req = { headers, log } as unknown as Request;
-  const res = { status: vi.fn(), json: vi.fn() };
+  const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn() };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
-  return { status: res.status.mock.calls[0]?.[0], body: res.json.mock.calls[0]?.[0], log };
+  return {
+    status: res.status.mock.calls[0]?.[0],
+    body: res.json.mock.calls[0]?.[0],
+    log,
+    contentLanguage: res.setHeader.mock.calls.find(([name]) => name === 'Content-Language')?.[1],
+    varyCalls: res.vary.mock.calls.map(([field]) => field),
+  };
 }
 
 function prismaError(code: string, meta: Record<string, unknown>) {
@@ -80,5 +88,26 @@ describe('errorHandler Prisma mapping', () => {
     const { status, body } = run(err);
     expect(status).toBe(500);
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
+  });
+
+  // Issue #467: the response names the language it actually answered in, so a
+  // client (or a cache) can tell a translation from the English fallback.
+  describe('Content-Language and Vary', () => {
+    it('names the translated language and varies on Accept-Language', () => {
+      const { contentLanguage, varyCalls } = run(prismaError('P2002', {}), { 'accept-language': 'fr' });
+      expect(contentLanguage).toBe('fr');
+      expect(varyCalls).toContain('Accept-Language');
+    });
+
+    it('says en for a code with no translation even when fr was requested', () => {
+      const frCatalogue = fr as Record<string, string>;
+      const untranslated = (Object.keys(ERROR_CATALOGUE) as ErrorCode[]).find(
+        (code) => !(`errors.${code}` in frCatalogue),
+      );
+      expect(untranslated).toBeDefined();
+      const { body, contentLanguage } = run(new HttpError(untranslated!), { 'accept-language': 'fr' });
+      expect(body.code).toBe(untranslated);
+      expect(contentLanguage).toBe('en');
+    });
   });
 });
