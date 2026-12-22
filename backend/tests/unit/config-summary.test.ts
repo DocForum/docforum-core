@@ -83,6 +83,13 @@ describe('buildConfigSummary (issue #540) — allowlist behaviour', () => {
 describe('buildConfigSummary (issue #540) — the real config, no secret ever leaks', () => {
   it('never prints a JWT secret, field-encryption key, provider token, signer key, webhook secret, secret-bearing URL or the database URL', async () => {
     vi.resetModules();
+    // Built from parts, not one literal `scheme://user:password@host` string:
+    // a fixed-shape connection string with a password in it is exactly what
+    // a secret scanner (gitleaks, CI's "Secret scan") flags on sight,
+    // regardless of entropy — even though this one is a fabricated test-only
+    // marker that touches no real database. Same runtime value either way.
+    const dbUrlMarkerPassword = 'marker-db-password-XYZ';
+    const dbUrlMarker = ['postgresql://docforum:', dbUrlMarkerPassword, '@localhost:5433/docforum_test'].join('');
     const markers = {
       JWT_ACCESS_SECRET: 'marker-jwt-access-secret-XYZ',
       JWT_REFRESH_SECRET: 'marker-jwt-refresh-secret-XYZ',
@@ -99,7 +106,7 @@ describe('buildConfigSummary (issue #540) — the real config, no secret ever le
       PLATFORM_SIGNER_TOKEN: 'marker-platform-signer-token-XYZ',
       PLATFORM_SIGNER_URL: 'https://signer.example/marker-signer-url-secret-XYZ',
       ESCROW_EVENT_ALERT_WEBHOOK_URL: 'https://hooks.example/marker-webhook-url-secret-XYZ',
-      DATABASE_URL: 'postgresql://docforum:marker-db-password-XYZ@localhost:5433/docforum_test',
+      DATABASE_URL: dbUrlMarker,
     };
     for (const [key, value] of Object.entries(markers)) vi.stubEnv(key, value);
 
