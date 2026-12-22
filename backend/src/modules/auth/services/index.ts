@@ -20,6 +20,7 @@ import {
   findVerificationTokenByHash,
   markUserEmailVerified,
   replaceVerificationToken,
+  updateUserLocale,
 } from '../repositories';
 import { hashPassword, verifyPassword, validatePasswordStrength } from './password';
 import { signAccessToken, signMfaToken, signRefreshToken, verifyMfaToken, verifyRefreshToken } from './tokens';
@@ -38,7 +39,7 @@ import { csrfTokensMatch, generateCsrfToken } from '../../../middleware/csrf';
 import { redeemAdminInvite } from '../../users/services';
 import type { PatientExportSection } from '../../patients/services';
 import type { Locale } from '../../../i18n';
-import { formatMessage, resolveLocale } from '../../../i18n';
+import { SUPPORTED_LOCALES, formatMessage, isSupportedLocale, resolveLocale } from '../../../i18n';
 import * as twoFactor from './two-factor';
 import { randomBytes } from 'node:crypto';
 import type { Prisma, Role } from '@prisma/client';
@@ -283,6 +284,41 @@ export async function signupWithInvite(input: SignupWithInviteInput, context: Se
     },
     ...tokens,
   };
+}
+
+/**
+ * Changes the caller's preferred language (Phase 9, issue #468).
+ *
+ * The value is checked against the i18n module's own list, so validation can
+ * never drift from the catalogues. Everything that reads `User.locale` from
+ * the database — verification and reset emails, notifications, the exported
+ * account section — uses the new value on the next read, so emails sent from
+ * now on are already in the new language.
+ *
+ * Error messages do NOT change immediately: the error handler resolves the
+ * request's language from the access token (`req.user.locale`), and existing
+ * access tokens carry the old value until they are replaced. The change
+takes effect for error messages on the next `POST /auth/refresh` (or the next
+ * login), at most one access-token TTL away. `tokenVersion` is deliberately
+ * not bumped: changing a display preference must not sign the user out.
+ */
+export interface UpdateLocaleResult {
+  locale: Locale;
+  version: number;
+}
+
+export async function updateLocale(userId: string, locale: string): Promise<UpdateLocaleResult> {
+  const normalized = locale.trim().toLowerCase();
+  if (!isSupportedLocale(normalized)) {
+    throw new HttpError(
+      'UNSUPPORTED_LOCALE',
+      `Unsupported locale. Supported values are: ${SUPPORTED_LOCALES.join(', ')}.`);
+  }
+
+  const updated = await updateUserLocale(userId, normalized);
+  if (!updated) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+
+  return { locale: updated.locale as Locale, version: updated.version };
 }
 
 export interface LoginInput {

@@ -11,6 +11,7 @@ import {
   signupSchema,
   signupWithInviteSchema,
   totpCodeSchema,
+  updateLocaleSchema,
   verifyEmailSchema,
   verifyTwoFactorSchema,
 } from '../validation';
@@ -305,6 +306,16 @@ export async function disableTwoFactor(req: Request, res: Response) {
   const { code } = totpCodeSchema.parse(req.body);
   await authService.disableTwoFactor(requireUserId(req), code);
   res.status(204).send();
+}
+
+/** `PATCH /auth/me/locale` — change the preferred language (Phase 9, issue
+ * #468). Answers `{ locale, version }`; see `authService.updateLocale` for
+ * when the new value reaches error messages (next refresh) and emails
+ * (immediately). */
+export async function updateLocale(req: Request, res: Response) {
+  const { locale } = updateLocaleSchema.parse(req.body);
+  const result = await authService.updateLocale(requireUserId(req), locale);
+  res.status(200).json(result);
 }
 
 // --- Session management (Phase 8 #38) -----------------------------------

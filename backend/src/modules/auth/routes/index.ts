@@ -64,6 +64,11 @@ authRouter.post('/password-reset/confirm', authController.confirmPasswordReset);
 // unthrottled caller could otherwise use it as a CPU amplifier.
 authRouter.post('/password', apiRateLimit, authenticate, authController.changePassword);
 
+// Phase 9, issue #468 — let a signed-in user change their preferred language
+// (`en`/`fr`, taken from the i18n module's list). Authenticated: it is always
+// the caller's own preference.
+authRouter.patch('/me/locale', authenticate, authController.updateLocale);
+
 // Session management (Phase 8 #38). Note the ordering: `DELETE /sessions`
 // (revoke all others) is registered before `DELETE /sessions/:id` — Express
 // matches in registration order, and `/sessions` must not be read as an id.

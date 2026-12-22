@@ -103,6 +103,7 @@ This page is generated — edit the catalogue and run
 | `TWO_FACTOR_ALREADY_ENABLED` | 409 | An enrolment was attempted while 2FA is already on, or it was enabled concurrently. | Disable 2FA first if re-enrolling; otherwise nothing to do. |
 | `TWO_FACTOR_NOT_ENABLED` | 409 | A 2FA-management action requires an enabled 2FA enrolment. | Enrol with POST /auth/2fa/setup first. |
 | `TWO_FACTOR_SETUP_REQUIRED` | 400 | A 2FA confirmation arrived without a pending setup. | Call POST /auth/2fa/setup, then confirm with a code. |
+| `UNSUPPORTED_LOCALE` | 400 | The requested preferred language is not in the supported list (en, fr). | Send one of the supported locale values; the list comes from the i18n module. |
 | `VERIFICATION_TOKEN_EXPIRED` | 400 | The verification token passed its TTL. | Request a new verification email. |
 
 ## Users and admin invites
