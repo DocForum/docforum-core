@@ -532,6 +532,14 @@ export async function listEligibleFacilities(input: {
   asset?: string;
   at?: Date;
   openNow?: boolean;
+  /** Issue #526: case-insensitive substring match on the facility name,
+   * combinable with every other filter here. */
+  q?: string;
+  /** Issue #523: `price` requires `catalogItemCode` (enforced by the
+   * validation layer; checked again here for direct/service-level callers)
+   * and sorts ascending, price-on-request last, ties broken by distance
+   * then id, with the ordering and the `limit` both applied in the DB. */
+  sort?: 'distance' | 'price';
 }): Promise<EligibleFacility[]> {
   const at = input.at ?? new Date();
   const limit = input.limit ?? DEFAULT_LIMIT;
@@ -540,15 +548,29 @@ export async function listEligibleFacilities(input: {
   const capabilityType =
     input.capabilityType ?? (input.type ? capabilityForFacilityType(input.type) : undefined);
 
+  const sortByPrice = input.sort === 'price';
+  if (sortByPrice && !input.catalogItemCode) {
+    throw new HttpError('SORT_PRICE_REQUIRES_CATALOG_ITEM', 'sort=price requires catalogItemCode.');
+  }
+  // Prices in different assets aren't comparable — sorting resolves exactly
+  // one asset (defaulting the same way price resolution elsewhere does).
+  const sortPrice = sortByPrice
+    ? { catalogItemCode: assertCatalogItemCode(input.catalogItemCode as string), asset: assertAsset(input.asset), at }
+    : undefined;
+
   const facilities = await facilitiesRepo.listEligibleFacilityProfiles({
     type: input.type,
     capabilityType,
     detail: input.detail,
     near: input.near,
     radiusKm: input.near ? (input.radiusKm ?? DEFAULT_RADIUS_KM) : undefined,
+    q: input.q,
+    sort: input.sort,
+    price: sortPrice,
     // openNow filters after the single read (still one query) and then applies
     // the caller's limit, so a closed row early in the list cannot hide an
-    // open row later. Normal queries keep the SQL limit.
+    // open row later. Normal queries keep the SQL limit (and, for sort=price,
+    // the SQL ORDER BY — the cheapest N, not the nearest N re-sorted).
     limit: input.openNow ? undefined : limit,
   });
 
@@ -562,6 +584,12 @@ export async function listEligibleFacilities(input: {
     priceOnRequest: true,
     openingHours: parseOpeningHours(facility.openingHours),
     timeZone: facility.timeZone,
+    // Only set when sort=price — the repo already resolved this facility's
+    // price in the same query; carried through so it doesn't need a second
+    // round trip below.
+    _priceAmount: facility.priceAmount,
+    _priceRetired: facility.priceRetired,
+    _priceEffectiveFrom: facility.priceEffectiveFrom,
   }));
 
   const eligible = input.openNow
@@ -570,7 +598,21 @@ export async function listEligibleFacilities(input: {
         .slice(0, limit)
     : located;
 
-  if (!input.catalogItemCode) return eligible;
+  if (!input.catalogItemCode) return eligible.map(stripInternalPriceFields);
+
+  if (sortByPrice) {
+    // Already resolved in the ordering query — no second round trip.
+    return eligible.map((facility) => {
+      const hasPrice = facility._priceAmount !== null && facility._priceRetired !== true;
+      return {
+        ...stripInternalPriceFields(facility),
+        price: hasPrice
+          ? { amount: facility._priceAmount as bigint, effectiveFrom: facility._priceEffectiveFrom as Date }
+          : null,
+        priceOnRequest: !hasPrice,
+      };
+    });
+  }
 
   const catalogItemCode = assertCatalogItemCode(input.catalogItemCode);
   const asset = assertAsset(input.asset);
@@ -588,13 +630,24 @@ export async function listEligibleFacilities(input: {
 
   return eligible.map((facility) => {
     const row = byFacility.get(facility.facilityId);
-    if (!row) return facility;
+    const base = stripInternalPriceFields(facility);
+    if (!row) return base;
     return {
-      ...facility,
+      ...base,
       price: { amount: row.amount, effectiveFrom: row.effectiveFrom },
       priceOnRequest: false,
     };
   });
+}
+
+/** Drops the internal `_priceAmount`/`_priceRetired` carriers used only to
+ * pass the sort=price query's already-resolved price through without a
+ * second round trip — never part of the public `EligibleFacility` shape. */
+function stripInternalPriceFields<
+  T extends { _priceAmount?: unknown; _priceRetired?: unknown; _priceEffectiveFrom?: unknown },
+>(facility: T): Omit<T, '_priceAmount' | '_priceRetired' | '_priceEffectiveFrom'> {
+  const { _priceAmount, _priceRetired, _priceEffectiveFrom, ...rest } = facility;
+  return rest;
 }
 /**
  * The matching query in the issue's terms: *given an order's kind*, return

@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import EmbeddedPostgres from 'embedded-postgres';
+import { expectQueryBudget } from '../helpers/query-budget.js';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5439;
@@ -221,7 +222,124 @@ describe('distance-sorted eligible facilities (issue #74)', () => {
     const unqualifiedLocation = await request(app).get('/facilities/eligible?near=6.5,3.4');
     expect(unqualifiedLocation.status).toBe(400);
   });
+});
 
+describe('facility name search (issue #526)', () => {
+  it('matches the facility name case-insensitively', async () => {
+    const res = await request(app)
+      .get(`/facilities/eligible?capabilityType=medication_dispense&q=${encodeURIComponent('mid pharm')}`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(200);
+    const names = (res.body.facilities as { name: string }[]).map((row) => row.name);
+    expect(names.some((name) => name.startsWith('Mid Pharmacy'))).toBe(true);
+    expect(names.some((name) => name.startsWith('Far Pharmacy'))).toBe(false);
+    expect(names.some((name) => name.startsWith('No Location Pharmacy'))).toBe(false);
+  });
+
+  it('returns an empty list for a name that matches nothing', async () => {
+    const res = await request(app)
+      .get('/facilities/eligible?capabilityType=medication_dispense&q=zzz-nonexistent-facility-zzz')
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.facilities).toEqual([]);
+  });
+
+  it('combines with near/radiusKm and with capability fail-closed matching', async () => {
+    // "Near Lab" and "Far Lab" both match `q=lab`, but only "Near Lab" is
+    // inside a 60km radius of CENTER — the far one must not appear.
+    const res = await request(app)
+      .get(`/facilities/eligible?capabilityType=lab_test&q=lab&near=${CENTER.lat},${CENTER.lng}&radiusKm=60`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(200);
+    const names = (res.body.facilities as { name: string }[]).map((row) => row.name);
+    expect(names.some((name) => name.startsWith('Near Lab'))).toBe(true);
+    expect(names.some((name) => name.startsWith('Far Lab'))).toBe(false);
+
+    // A name match never widens capability matching: a pharmacy whose name
+    // contains "lab" (none seeded here) would still never appear under
+    // capabilityType=lab_test — proven structurally by the type filter
+    // already applied above (every returned row is a lab).
+    const typesRes = await request(app)
+      .get(`/facilities/eligible?capabilityType=lab_test&q=lab`)
+      .set('Authorization', `Bearer ${patientToken}`);
+    const types = new Set((typesRes.body.facilities as { type: string }[]).map((row) => row.type));
+    expect([...types]).toEqual(['lab']);
+  });
+
+  it('rejects a q shorter than 2 characters with 400', async () => {
+    const res = await request(app)
+      .get('/facilities/eligible?capabilityType=medication_dispense&q=a')
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('eligible-facilities query budget stays flat (issues #523, #526)', () => {
+  async function seedLabFacilities(count: number, labelPrefix: string, catalogItemCode: string) {
+    for (let i = 0; i < count; i += 1) {
+      const user = await prisma.user.create({
+        data: {
+          email: `${labelPrefix}-${i}-${runId}@budget-example.test`,
+          passwordHash: 'not-used-in-this-test',
+          role: 'facility',
+          emailVerifiedAt: new Date(),
+        },
+      });
+      const profile = await prisma.facilityProfile.create({
+        data: { userId: user.id, name: `QueryBudget Lab ${labelPrefix} ${i}`, type: 'lab' },
+      });
+      await prisma.facilityCapability.create({
+        data: { facilityProfileId: profile.id, capabilityType: 'lab_test', detail: null },
+      });
+      await prisma.facilityPrice.create({
+        data: {
+          facilityId: profile.id,
+          catalogItemCode,
+          asset: 'native',
+          amount: BigInt(1_000_000 + i),
+          effectiveFrom: new Date(Date.now() - 60_000),
+        },
+      });
+    }
+  }
+
+  beforeAll(async () => {
+    await seedLabFacilities(1, 'budget-small', 'budget-item');
+    await seedLabFacilities(50, 'budget-many', 'budget-item-many');
+  }, 60_000);
+
+  it('keeps sort=price flat from 1 to 50 priced facilities', async () => {
+    const one = await expectQueryBudget(
+      app,
+      (a) => a.get('/facilities/eligible?type=lab&catalogItemCode=budget-item&sort=price'),
+      3,
+    );
+    const fifty = await expectQueryBudget(
+      app,
+      (a) => a.get('/facilities/eligible?type=lab&catalogItemCode=budget-item-many&sort=price'),
+      3,
+    );
+    expect(one.response.body.facilities).toHaveLength(1);
+    expect(fifty.response.body.facilities.length).toBeGreaterThanOrEqual(50);
+  });
+
+  it('keeps q flat from 1 to 50 matching facilities', async () => {
+    const one = await expectQueryBudget(
+      app,
+      (a) => a.get('/facilities/eligible?type=lab&q=budget-small'),
+      2,
+    );
+    const fifty = await expectQueryBudget(
+      app,
+      (a) => a.get('/facilities/eligible?type=lab&q=budget-many'),
+      2,
+    );
+    expect(one.response.body.facilities).toHaveLength(1);
+    expect(fifty.response.body.facilities.length).toBeGreaterThanOrEqual(50);
+  });
+});
+
+describe('distance-sorted eligible facilities performance (issue #74)', () => {
   it('measures query performance against a few thousand facilities (issue #74 DoD)', async () => {
     const suffix = `load-${runId}`;
     const N = 3000;
