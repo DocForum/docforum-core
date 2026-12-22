@@ -183,6 +183,7 @@ This page is generated — edit the catalogue and run
 | `APPOINTMENT_NOT_SCHEDULED` | 409 | The appointment already reached a terminal or in-progress state. | Re-read the appointment; no further transition is possible from here. |
 | `APPOINTMENT_NOT_STARTED` | 409 | The slot has not started, or the appointment has no slot to time against. | Wait until the slot start time. |
 | `APPOINTMENT_NOT_YOURS` | 403 | The caller is not the patient or treating doctor for this appointment. | Use the account that owns the appointment. |
+| `DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS` | 409 | DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction. | Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them. |
 | `NEW_SLOT_NOT_FOUND` | 404 | The reschedule target slot does not exist. | Check the new slot id and list availability again. |
 | `NO_OPEN_SLOTS` | 404 | There is currently no open future slot to book. | Retry later or choose another doctor. |
 | `ORDERS_WRONG_APPOINTMENT` | 403 | The acting doctor is not the appointment’s treating doctor. | Use the treating doctor’s account. |

@@ -7,7 +7,7 @@ change an endpoint, edit its row in place, or add new rows through a
 `docs.d/` fragment under that module's heading (`docs.d/README.md`), and
 leave the rest of the file alone.
 
-Base URL: `http://localhost:4000` locally (`PORT` in `.env`). No OpenAPI spec yet — TBD, tracked informally, not blocking Phase 1.
+Base URL: `http://localhost:4000` locally (`PORT` in `.env`). A machine-readable OpenAPI 3.1 spec is generated and committed — see the "OpenAPI specification" section below.
 
 Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found." }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Issue #332.
 
@@ -204,13 +204,13 @@ admin-only routes make outstanding invites visible and cancellable.
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /doctors` | none | Query: optional `specialty` slug, typo-tolerant `q`, `symptom` slug (curated mapping, ranked by mapping strength — issue #60), `availableBefore` (ISO date-time), `limit` (1–50, default 20), and keyset `cursor`. Returns `{ items: [{ id, fullName, nextAvailableAt, specialties: [{ id, name, slug }] }], nextCursor }`; only verified profiles and public fields are returned. One/two-character queries use prefix matching; longer queries use `pg_trgm` similarity. `nextAvailableAt` is the ISO timestamp of the earliest open future slot, or `null`. With `symptom`, an unknown, retired or unmapped symptom is a `200` with empty `items` and an explanatory `hint`. |
-| `GET /doctors/:doctorProfileId` | none | Public detail for one verified, active doctor. Returns `{ id, fullName, nextAvailableAt, specialties: [{ id, name, slug }] }`. Returns `404` for unknown, unverified or deactivated doctors. |
+| `GET /doctors` | none | Query: optional `specialty` slug, typo-tolerant `q`, `symptom` slug (curated mapping, ranked by mapping strength — issue #60), `language` (BCP 47 subtag, matches any of the doctor's languages — issue #496), `availableBefore` (ISO date-time), `limit` (1–50, default 20), and keyset `cursor`. Returns `{ items: [{ id, fullName, languages, nextAvailableAt, specialties: [{ id, name, slug }] }], nextCursor }`; only verified, currently-bookable (`acceptingNewBookings: true` — issue #495) profiles and public fields are returned. One/two-character queries use prefix matching; longer queries use `pg_trgm` similarity. `nextAvailableAt` is the ISO timestamp of the earliest open future slot, or `null`. With `symptom`, an unknown, retired or unmapped symptom is a `200` with empty `items` and an explanatory `hint`. |
+| `GET /doctors/:doctorProfileId` | none | Public detail for one verified, active doctor, whether or not they are currently accepting new bookings. Returns `{ id, fullName, languages, acceptingNewBookings, nextAvailableAt, specialties: [{ id, name, slug }] }`. Returns `404` for unknown, unverified or deactivated doctors. |
 | `GET /doctors/me` | doctor | Returns the caller's own `DoctorProfile`. |
-| `PATCH /doctors/me` | doctor | Updates the caller's own `DoctorProfile` under optimistic concurrency (`If-Match: "<version>"`). Body `{ fullName?: string, timeZone?: string }`, requiring at least one field. `timeZone` must be a canonical IANA time zone identifier (or `UTC`). Modifying `timeZone` preserves the absolute UTC timestamps of existing slots and appointments. |
+| `PATCH /doctors/me` | doctor | Updates the caller's own `DoctorProfile` under optimistic concurrency (`If-Match: "<version>"`). Body `{ fullName?: string, timeZone?: string, acceptingNewBookings?: boolean, languages?: string[] }`, requiring at least one field. `timeZone` must be a canonical IANA time zone identifier (or `UTC`). Modifying `timeZone` preserves the absolute UTC timestamps of existing slots and appointments. `acceptingNewBookings: false` (issue #495) hides the doctor from `GET /doctors`, refuses direct booking of their open slots with `409 DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS`, and excludes them from specialty-only referral routing — it does not affect existing appointments, explicit (named-doctor) referrals, follow-up bookings or pending waitlist offers. `languages` (issue #496) is an array of ISO 639-1 subtags, normalised to lowercase and deduped on write; an empty array means "unknown", not "no languages". |
 | `PUT /doctors/me/specialties` | doctor | Body `{ specialtyIds: string[] }`; replaces the caller's specialty assignments. Unknown ids return `400`. |
 | `PATCH /doctors/:doctorProfileId/verification` | admin | Body `{ status: 'pending'\|'verified'\|'rejected' }`. Manual, admin-gated per PRD FR-3 — there is no automated verification pipeline. |
-| `GET /admin/doctors/verification-queue` | admin | Query: optional `kind` (`profile`\|`specialty`), `specialty` (id or slug), `limit` (default 20, max 100), keyset `cursor`. Returns pending doctor profiles and pending doctor specialty assignments ordered oldest first, with non-clinical review data, queue age in seconds, and `isDeactivated` flag. |
+| `GET /admin/doctors/verification-queue` | admin | Query: optional `kind` (`profile`\|`specialty`), `specialty` (id or slug), `limit` (default 20, max 100), keyset `cursor`. Returns pending doctor profiles and pending doctor specialty assignments ordered oldest first, with non-clinical review data, queue age in seconds, `isDeactivated` flag, and `acceptingNewBookings` flag (issue #495). |
 | `PATCH /doctors/:doctorProfileId/specialties/:specialtyId/verification` | admin | Body `{ status: 'pending'\|'verified'\|'rejected', rejectionReason? }`. Reviewer identity is derived server-side from authenticated admin; `reviewDate` is set server-side. Requires `rejectionReason` (up to 200 chars) when rejecting. Emits transactional `AuditEvent` (`doctor_specialty.verification_changed`); no-op if status is unchanged. |
 
 ## Specialties (`/specialties`) — `backend/src/modules/doctors`
@@ -721,10 +721,10 @@ Evaluation: off if `enabled` is false; on if the user id is in `allowUserIds`; o
 
 ## Not yet implemented
 
-`patients` and `prescriptions` have no routes yet — Phase 2
-(intake) and 4 (orders), see `ROADMAP.md`. Facility price lists themselves shipped
-with issue #127 (`/facilities`, above); the remaining facility-admin surface
-is still pending.
+Facility price lists themselves shipped with issue #127 (`/facilities`,
+above); the remaining facility-admin surface is still pending. `patients`
+and `prescriptions` now have routes — see the Patients section above and
+Prescriptions below.
 
 ## Escrow chain events (/admin/payments/escrow-events)
 
@@ -734,4 +734,4 @@ Pagination (issue #327): events are ordered newest first (`detectedAt` desc, the
 
 ## OpenAPI specification
 
-A machine-readable OpenAPI 3 specification is available at [`backend/openapi.json`](../../backend/openapi.json). The TypeScript types and client are generated from this spec via [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs) into the `@docforum/api-client` package (`packages/api-client/`).
+A machine-readable OpenAPI 3.1 specification is available at [`backend/openapi.json`](../../backend/openapi.json), regenerated and checked for drift in CI by [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs). That script only builds `backend/openapi.json` itself — it does not generate anything into `packages/api-client/`. The `@docforum/api-client` package's types (`packages/api-client/src/types.ts`) and client (`packages/api-client/src/client.ts`) are hand-maintained today and must be kept in sync with the spec by hand when an endpoint changes.

@@ -3463,6 +3463,30 @@
           }
         }
       }
+    },
+    "/admin/audit-events.csv": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "operationId": "audit_get_admin_audit_events_csv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
     }
   },
   "components": {

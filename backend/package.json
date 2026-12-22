@@ -35,7 +35,8 @@
     "prisma:format:check": "prisma format --check",
     "prisma:migrate": "prisma migrate dev",
     "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs .",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "check": "node scripts/check-fast.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1156.0",
@@ -62,7 +63,8 @@
   "overrides": {
     "@prisma/config": {
       "effect": "^3.22.1"
-    }
+    },
+    "mysql2": "^3.25.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

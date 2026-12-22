@@ -920,6 +920,13 @@ export const ERROR_CATALOGUE = {
   // ---------------------------------------------------------------------------
   // Appointments
   // ---------------------------------------------------------------------------
+  DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS: {
+    status: 409,
+    module: 'appointments',
+    message: 'This doctor is not currently accepting new bookings.',
+    meaning: 'DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction.',
+    guidance: 'Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them.',
+  },
   SLOT_TAKEN: {
     status: 409,
     module: 'appointments',

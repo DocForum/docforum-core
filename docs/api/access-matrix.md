@@ -137,6 +137,7 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `GET /availability/doctors/:doctorProfileId/slots` | _none_ | — | — | — | — |
 | `POST /availability/doctors/:doctorProfileId/slots/generate` | `doctor` | `authenticate` | — | — | — |
+| `POST /availability/doctors/:doctorProfileId/slots/generate-batch` | `doctor` | `authenticate` | — | — | `(anonymous)` |
 | `GET /availability/closures` | _none_ | — | — | — | — |
 | `GET /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |
 | `POST /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |
