@@ -129,6 +129,24 @@ export async function getAppointmentContextsForPatient(userId: string, patientPr
   return map;
 }
 
+/**
+ * Context for exactly the appointment ids given — one query (issue #476).
+ * Used to page consultations by the caller's profile id instead of loading
+ * every appointment the caller has ever had just to build an id->context map.
+ */
+export async function getAppointmentContextsByIds(appointmentIds: string[]) {
+  const appointments = await appointmentsRepo.findAppointmentsByIds(appointmentIds);
+  const map = new Map<string, { patientProfileId: string; doctorProfileId: string; date: Date }>();
+  for (const appt of appointments) {
+    map.set(appt.id, {
+      patientProfileId: appt.patientProfileId,
+      doctorProfileId: appt.doctorProfileId,
+      date: appt.availabilitySlot?.startTime ?? appt.createdAt,
+    });
+  }
+  return map;
+}
+
 export async function getAppointmentContextsForDoctor(userId: string) {
   const doctorProfile = await doctorsService.getMyDoctorProfile(userId);
   const appointments = await appointmentsRepo.findAppointmentsForDoctor(doctorProfile.id);

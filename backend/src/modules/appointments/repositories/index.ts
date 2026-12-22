@@ -207,6 +207,24 @@ export async function patientHasAppointments(patientProfileId: string): Promise<
   return (await prisma.appointment.findFirst({ where: { patientProfileId }, select: { id: true } })) !== null;
 }
 
+/** Minimal context (patient, doctor, date) for exactly the appointment ids
+ * given — one query, regardless of how many appointments the caller has ever
+ * had (issue #476). Callers page consultations by profile id through the
+ * relation first, then ask for context for only that page's ids. */
+export function findAppointmentsByIds(ids: string[], db: DbClient = prisma) {
+  if (ids.length === 0) return Promise.resolve([]);
+  return db.appointment.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      patientProfileId: true,
+      doctorProfileId: true,
+      createdAt: true,
+      availabilitySlot: { select: { startTime: true } },
+    },
+  });
+}
+
 /** One keyset page of a patient's waitlist entries (issue #336). Waitlist
  * columns only — doctor/specialty details come from those modules' services,
  * not a join. */
