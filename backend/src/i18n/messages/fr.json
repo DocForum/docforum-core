@@ -7,5 +7,9 @@
   "notifications.emailVerification.subject": "Vérifiez votre adresse e-mail DocForum",
   "notifications.emailVerification.body": "Confirmez cette adresse e-mail pour réserver des rendez-vous et payer des commandes. Ouvrez ce lien à usage unique dans les {minutes, plural, one {# minute} other {# minutes}} : {link}",
   "notifications.passwordReset.subject": "Réinitialisez votre mot de passe DocForum",
-  "notifications.passwordReset.body": "Une demande de réinitialisation du mot de passe a été faite pour ce compte. Ouvrez ce lien à usage unique dans les {minutes, plural, one {# minute} other {# minutes}} pour choisir un nouveau mot de passe : {link} Si vous n'êtes pas à l'origine de cette demande, ignorez ce message — votre mot de passe reste inchangé."
+  "notifications.passwordReset.body": "Une demande de réinitialisation du mot de passe a été faite pour ce compte. Ouvrez ce lien à usage unique dans les {minutes, plural, one {# minute} other {# minutes}} pour choisir un nouveau mot de passe : {link} Si vous n'êtes pas à l'origine de cette demande, ignorez ce message — votre mot de passe reste inchangé.",
+  "notifications.emailChange.confirm.subject": "Confirmez votre nouvelle adresse e-mail DocForum",
+  "notifications.emailChange.confirm.body": "Veuillez confirmer le changement d'adresse e-mail en visitant {link}",
+  "notifications.emailChange.alert.subject": "Alerte de sécurité : demande de changement d'adresse e-mail",
+  "notifications.emailChange.alert.body": "Une demande a été faite pour changer l'adresse e-mail de votre compte DocForum vers {newEmail}. Si vous n'êtes pas à l'origine de cette demande, sécurisez votre compte immédiatement."
 }
