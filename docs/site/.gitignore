@@ -8,6 +8,7 @@ node_modules/
 /product/
 /architecture/overview.md
 /architecture/essentials.md
+/architecture/module-graph.md
 /architecture/adr/
 /api/
 /roadmap/

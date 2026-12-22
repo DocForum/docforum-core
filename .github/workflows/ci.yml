@@ -140,4 +140,8 @@ jobs:
       - name: Check module boundaries
         run: node scripts/check-module-boundaries.mjs
 
+      # Module dependency graph is up to date (issue #539)
+      - name: Module graph is up to date
+        run: npm run docs:module-graph:check
+
       - run: npm run build
