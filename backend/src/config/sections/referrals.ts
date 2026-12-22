@@ -12,4 +12,8 @@ export const referrals = {
   // pendingTtlDays — a reminder window that reaches past the deadline would
   // never fire before the sweep expires the referral instead.
   expiryReminderDays: positiveNumber(process.env.REFERRAL_EXPIRY_REMINDER_DAYS, 3),
+  // Issue #506: admin overview counts pending referrals whose last state
+  // change is older than this many days. Must stay below pendingTtlDays so
+  // the overview surfaces a referral before the expiry sweep hides it.
+  pendingStaleDays: positiveNumber(process.env.REFERRAL_PENDING_STALE_DAYS, 5),
 } as const;

@@ -927,6 +927,13 @@ export const ERROR_CATALOGUE = {
   // ---------------------------------------------------------------------------
   // Appointments
   // ---------------------------------------------------------------------------
+  DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS: {
+    status: 409,
+    module: 'appointments',
+    message: 'This doctor is not currently accepting new bookings.',
+    meaning: 'DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction.',
+    guidance: 'Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them.',
+  },
   SLOT_TAKEN: {
     status: 409,
     module: 'appointments',
@@ -2475,6 +2482,13 @@ export const ERROR_CATALOGUE = {
     message: 'Feature flag not found.',
     meaning: 'No feature flag matches the identifier.',
     guidance: 'Check the flag key.',
+  },
+  FLAG_IN_USE: {
+    status: 409,
+    module: 'flags',
+    message: 'This feature flag is still referenced in code and cannot be deleted.',
+    meaning: 'The flag key is on the exported list of code-referenced flags.',
+    guidance: 'Stop referencing the flag in code before deleting it.',
   },
   METRICS_UNAVAILABLE: {
     status: 503,

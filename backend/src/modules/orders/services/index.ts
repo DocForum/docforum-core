@@ -511,3 +511,5 @@ export const orderDisputesExportSection: PatientExportSection = {
 export function hasOrdersForPatient(patientProfileId: string): Promise<boolean> {
   return ordersRepo.patientHasOrders(patientProfileId);
 }
+
+export { openDisputeCounts } from './admin';

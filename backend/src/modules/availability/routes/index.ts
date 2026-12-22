@@ -17,6 +17,18 @@ availabilityRouter.post(
   availabilityController.generateSlots,
 );
 
+// Issue #493: the same single-day generation applied to an explicit list of
+// dates, in one request. Same authorization as the single-day route, plus
+// the per-IP limiter (CodeQL js/missing-rate-limiting) since a batch call
+// does more work per request than the single-day route.
+availabilityRouter.post(
+  '/doctors/:doctorProfileId/slots/generate-batch',
+  apiRateLimit,
+  authenticate,
+  requireRole('doctor'),
+  availabilityController.generateSlotsBatch,
+);
+
 // Closure calendar (Phase 2, issue #131).
 //
 // The public list is deliberately unauthenticated: a closure is operational

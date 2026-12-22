@@ -1,5 +1,9 @@
 {
   "errors.EMAIL_NOT_VERIFIED": "Verify your email address before continuing.",
+  "errors.DUPLICATE_RECORD": "A record with this value already exists.",
+  "errors.INVALID_REFERENCE": "The request refers to a record that does not exist or is still in use.",
+  "errors.NOT_FOUND": "Record not found.",
+  "errors.INTERNAL": "Internal server error.",
   "notifications.emailVerification.subject": "Verify your DocForum email address",
   "notifications.emailVerification.body": "Confirm this email address to book appointments and pay for orders. Open this single-use link within {minutes, plural, one {# minute} other {# minutes}}: {link}",
   "notifications.passwordReset.subject": "Reset your DocForum password",

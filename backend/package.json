@@ -35,16 +35,20 @@
     "prisma:format:check": "prisma format --check",
     "prisma:migrate": "prisma migrate dev",
     "lint": "node tools/lint/node_modules/eslint/bin/eslint.js --config tools/lint/eslint.config.mjs .",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "check": "node scripts/check-fast.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1156.0",
     "@docforum/escrow-sdk": "https://github.com/DocForum/docforum-escrow/releases/download/sdk-v0.2.0/docforum-escrow-sdk-0.2.0.tgz",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/sdk-node": "^0.300.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@sendgrid/mail": "^8.1.6",
     "@stellar/stellar-sdk": "^16.0.1",
     "bcryptjs": "^3.0.3",
+    "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "date-fns-tz": "^3.2.0",
@@ -55,17 +59,19 @@
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "pino": "^9.13.0",
-    "zod": "^4.6.7",
-    "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/sdk-node": "^0.300.0"
+    "zod": "^4.6.7"
   },
   "overrides": {
     "@prisma/config": {
       "effect": "^3.22.1"
-    }
+    },
+    "mysql2": "^3.25.0"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^9.2.0",
+    "@stryker-mutator/vitest-runner": "^9.2.0",
     "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
@@ -79,9 +85,7 @@
     "supertest": "^7.2.2",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.11",
-    "@stryker-mutator/core": "^9.2.0",
-    "@stryker-mutator/vitest-runner": "^9.2.0"
+    "vitest": "^4.1.11"
   },
   "allowScripts": {
     "@embedded-postgres/windows-x64@18.4.0-beta.17": true,
