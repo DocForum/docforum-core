@@ -4,7 +4,7 @@ import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
 import * as notificationsService from '../services';
 import { verifyAccessToken } from '../../auth/services';
-import { notificationHub, tokenExpiredFrame } from '../services/stream';
+import { formatSseEvent, notificationHub, tokenExpiredFrame } from '../services/stream';
 
 const listQuerySchema = z.object({
 	unread: z.enum(['true', 'false']).default('false'),
@@ -53,18 +53,32 @@ export const streamTimings = { heartbeatMs: 15_000 };
 /** Client retry hint sent once on connect, in milliseconds. */
 const RETRY_MS = 5_000;
 
-export function stream(req: Request, res: Response) {
+function frameId(frame: string): string | undefined {
+  const match = /^id: (.+)$/m.exec(frame);
+  return match?.[1];
+}
+
+export async function stream(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const userId = req.user.id;
 
   // The access token expires mid-stream. Read its `exp` to schedule the close.
   const token = req.headers.authorization?.slice('Bearer '.length) ?? '';
   const exp = (verifyAccessToken(token) as { exp?: number }).exp;
+  const lastEventIdHeader = req.headers['last-event-id'];
+  const lastEventId = typeof lastEventIdHeader === 'string' ? lastEventIdHeader.trim() : undefined;
+
+  // Buffer live frames while the replay query runs, so an event that arrives
+  // live and is also replayed is only sent once (issue #448).
+  let replaying = !!lastEventId;
+  const buffered: string[] = [];
+  const writeFrame = (frame: string) => {
+    if (replaying) buffered.push(frame);
+    else res.write(frame);
+  };
 
   // Registering first means a 429 is returned before any stream headers go out.
-  const unsubscribe = notificationHub.subscribe(userId, {
-    write: (frame: string) => res.write(frame),
-  });
+  const unsubscribe = notificationHub.subscribe(userId, { write: writeFrame });
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream');
@@ -77,7 +91,6 @@ export function stream(req: Request, res: Response) {
   res.flushHeaders();
   res.write(`retry: ${RETRY_MS}\n\n`);
 
-  // `Last-Event-ID` is accepted but not replayed yet; see services/stream.ts.
   const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), streamTimings.heartbeatMs);
   const expiry =
     exp === undefined
@@ -87,9 +100,42 @@ export function stream(req: Request, res: Response) {
           res.end();
         }, Math.max(0, exp * 1000 - Date.now()));
 
+  let closed = false;
   req.on('close', () => {
+    closed = true;
     clearInterval(heartbeat);
     if (expiry) clearTimeout(expiry);
     unsubscribe();
   });
+
+  const replayedIds = new Set<string>();
+  if (lastEventId) {
+    // Unknown or foreign ids are treated as no header, without an error.
+    const replay = await notificationsService.getReplayAfter(userId, lastEventId);
+    if (!closed) {
+      if (replay?.resync) {
+        res.write(formatSseEvent({ event: 'resync', data: { reason: 'replay-limit-exceeded' } }));
+      } else if (replay) {
+        for (const notification of replay.notifications) {
+          replayedIds.add(notification.id);
+          res.write(
+            formatSseEvent({
+              id: notification.id,
+              event: 'notification',
+              data: { id: notification.id, type: notification.type },
+            }),
+          );
+        }
+      }
+    }
+  }
+  replaying = false;
+  if (!closed) {
+    for (const frame of buffered) {
+      const id = frameId(frame);
+      if (id && replayedIds.has(id)) continue;
+      res.write(frame);
+    }
+  }
+  buffered.length = 0;
 }

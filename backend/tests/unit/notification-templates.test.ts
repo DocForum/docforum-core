@@ -12,6 +12,7 @@ describe('notification templates', () => {
     'results_available',
     'lab_result_abnormal',
     'payment_refunded',
+    'consultation_message',
   ] as const;
 
   it('every notification type renders a document with lang', () => {

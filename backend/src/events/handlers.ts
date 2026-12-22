@@ -46,6 +46,57 @@ export function registerDomainEventHandlers(): () => void {
 			};
 			await paymentsService.refundEscrowForUnfulfilledOrder(payload);
 		}),
+
+		// Issue #446: a new thread message notifies the other participant. A
+		// dependent profile has no login, so there is nobody to notify.
+		registerHandler('consultation.message.created', async (event) => {
+			const payload = event.payload as {
+				consultationId: string;
+				messageId: string;
+				senderUserId: string;
+				recipientUserId: string | null;
+			};
+			if (!payload.recipientUserId) return;
+			await notificationsService.notify(
+				payload.recipientUserId,
+				'consultation_message',
+				{ consultationId: payload.consultationId, messageId: payload.messageId },
+				{ sourceEventId: event.id },
+			);
+		}),
+
+		// Issue #444: the patient is told an order is ready for the next step.
+		// Ids only; the patient fetches the order through the authenticated API.
+		registerHandler('order.issued', async (event) => {
+			const payload = event.payload as {
+				orderType: 'prescription' | 'lab_order';
+				orderId: string;
+				patientUserId: string | null;
+			};
+			if (!payload.patientUserId) return;
+			await notificationsService.notify(
+				payload.patientUserId,
+				'order_ready',
+				{ orderId: payload.orderId, orderType: payload.orderType },
+				{ sourceEventId: event.id },
+			);
+		}),
+
+		// Issue #443: the referring doctor learns the patient accepted or
+		// declined. The decline reason stays behind the authenticated route.
+		registerHandler('referral.responded', async (event) => {
+			const payload = event.payload as {
+				referralId: string;
+				referringDoctorUserId: string;
+				outcome: 'accepted' | 'declined';
+			};
+			await notificationsService.notify(
+				payload.referringDoctorUserId,
+				'referral_updated',
+				{ referralId: payload.referralId },
+				{ sourceEventId: event.id },
+			);
+		}),
 	];
 
 	return () => {

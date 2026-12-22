@@ -270,4 +270,32 @@ describe('patient declines a referral with an optional reason (issue #309)', () 
     expect(stored.declineReasonNote).toBeNull();
     expect(await declineEvents(referralId)).toHaveLength(1);
   });
+
+  it('notifies the referring doctor once when the patient declines, without the decline note (issue #443)', async () => {
+    const referralId = await pendingReferral();
+    const res = await decline(app, patient, referralId, {
+      reason: { enum: 'cost', note: 'A private note.' },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        const result = await jobs.dispatchOutboxOnce(100);
+        if (result.claimed === 0) break;
+      }
+    } finally {
+      unregister();
+    }
+
+    const notifications = await prisma.notification.findMany({
+      where: { userId: referringDoctor.userId, type: 'referral_updated' },
+    });
+    const matches = notifications.filter((n) => (n.payload as { referralId?: string }).referralId === referralId);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.sourceEventId).not.toBeNull();
+    expect(JSON.stringify(matches[0]!.payload)).not.toContain('A private note.');
+  });
 });

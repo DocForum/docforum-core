@@ -16,6 +16,7 @@ import { formatMessage, resolveLocale } from '../../../i18n';
 import { logger } from '../../../logger';
 import * as notificationsRepo from '../repositories';
 import { notificationBroker } from './fanout';
+import { SSE_REPLAY_LIMIT } from './stream';
 
 // Cross-instance real-time fan-out (issue #330), exposed through this
 // module's service surface for src/server.ts and src/health/readiness.ts.
@@ -99,6 +100,8 @@ export const notificationPayloadSchemas = {
   // Issue #84: the escrow refund completed. Identifiers only — never amounts
   // or clinical detail (notifications are not a PHI surface).
   payment_refunded: z.object({ paymentIntentId: uuid }).strict(),
+  // Issue #446: the other participant posted a new thread message.
+  consultation_message: z.object({ consultationId: uuid, messageId: uuid }).strict(),
 } as const;
 
 export type NotificationType = keyof typeof notificationPayloadSchemas;
@@ -182,6 +185,18 @@ export async function listMyNotifications(
 
 export function getUnreadCount(userId: string) {
   return notificationsRepo.countUnread(userId);
+}
+
+/** Issue #448: notifications the caller missed after `lastEventId`, oldest
+ * first, bounded by SSE_REPLAY_LIMIT. Returns null when the id is unknown or
+ * belongs to another user (the caller treats it as no header). Returns
+ * `{ resync: true }` when more than the cap were missed. */
+export async function getReplayAfter(userId: string, lastEventId: string) {
+  const anchor = await notificationsRepo.findNotificationForUser(userId, lastEventId);
+  if (!anchor) return null;
+  const rows = await notificationsRepo.listNotificationsAfter(userId, anchor, SSE_REPLAY_LIMIT + 1);
+  if (rows.length > SSE_REPLAY_LIMIT) return { resync: true as const, notifications: [] };
+  return { resync: false as const, notifications: rows };
 }
 
 export async function markMyNotificationRead(userId: string, id: string) {

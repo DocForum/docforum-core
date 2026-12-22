@@ -44,6 +44,11 @@ export const notificationTemplates: Record<NotificationType, { subject: string; 
     text: `A DocForum payment was refunded. Sign in to view details at ${config.appBaseUrl}`,
     html: `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><p>A DocForum payment was refunded.</p><p><a href="${config.appBaseUrl}">Sign in to view details</a></p></body></html>`,
   },
+  consultation_message: {
+    subject: 'DocForum: message update',
+    text: `You have a new DocForum message. Sign in to view details at ${config.appBaseUrl}`,
+    html: `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><p>You have a new DocForum message.</p><p><a href="${config.appBaseUrl}">Sign in to view details</a></p></body></html>`,
+  },
 };
 
 export function templateFor(type: NotificationType) {

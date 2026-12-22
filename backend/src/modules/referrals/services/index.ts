@@ -22,6 +22,7 @@ import * as doctorsService from '../../doctors/services';
 import * as patientsService from '../../patients/services';
 import * as intakeService from '../../intake/services';
 import { decryptField, encryptField, isEncrypted } from '../../../utils/field-encryption';
+import { publish } from '../../../events';
 import { evaluateReferralLoop, LoopGuardError, REFERRAL_MAX_HOPS } from '../loop';
 import { selectLeastLoaded } from '../routing';
 
@@ -372,6 +373,14 @@ export async function acceptReferral(
       metadata: { appointmentId: appointment.id, patientProfileId: patientProfile.id },
     });
 
+    // Issue #443: tell the referring doctor, through the doctors service (module boundary).
+    const referringDoctor = await doctorsService.getDoctorProfileById(referral.referringDoctorId, tx);
+    await publish(tx, 'referral.responded', {
+      referralId,
+      referringDoctorUserId: referringDoctor.userId,
+      outcome: 'accepted',
+    });
+
     return referralsRepo.findReferralById(tx, referralId);
   });
 }
@@ -435,6 +444,15 @@ export async function declineReferral(
       fromState: 'pending',
       toState: 'declined',
       metadata: auditMetadata,
+    });
+
+    // Issue #443: tell the referring doctor, through the doctors service (module boundary).
+    // The decline reason stays out of the payload; it is read via the API.
+    const referringDoctor = await doctorsService.getDoctorProfileById(referral.referringDoctorId, tx);
+    await publish(tx, 'referral.responded', {
+      referralId,
+      referringDoctorUserId: referringDoctor.userId,
+      outcome: 'declined',
     });
 
     return referralsRepo.findReferralById(tx, referralId);

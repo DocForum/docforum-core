@@ -94,6 +94,33 @@ export function listNotifications(
 	});
 }
 
+/** Issue #448: resolves a Last-Event-ID only when it is one of the caller's
+ * own notifications. Null for unknown or foreign ids. */
+export function findNotificationForUser(userId: string, id: string) {
+	return prisma.notification.findFirst({ where: { id, userId }, select: { id: true, createdAt: true } });
+}
+
+/** Issue #448: one keyset query on the existing (userId, createdAt, id)
+ * index, oldest first, bounded by `take`. */
+export function listNotificationsAfter(
+	userId: string,
+	cursor: { createdAt: Date; id: string },
+	take: number,
+) {
+	return prisma.notification.findMany({
+		where: {
+			userId,
+			OR: [
+				{ createdAt: { gt: cursor.createdAt } },
+				{ createdAt: cursor.createdAt, id: { gt: cursor.id } },
+			],
+		},
+		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+		take,
+		select: { id: true, type: true, createdAt: true },
+	});
+}
+
 export function countUnread(userId: string) {
 	return prisma.notification.count({ where: { userId, readAt: null } });
 }
