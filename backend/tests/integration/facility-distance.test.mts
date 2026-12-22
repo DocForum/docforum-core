@@ -309,14 +309,20 @@ describe('eligible-facilities query budget stays flat (issues #523, #526)', () =
   }, 60_000);
 
   it('keeps sort=price flat from 1 to 50 priced facilities', async () => {
+    // catalogItemCode only selects which price is resolved per row — it
+    // does not filter which facilities are eligible — so `q` (issue #526)
+    // narrows the result set to exactly the budget-small/-many fixtures
+    // seeded above, the same way the "keeps q flat" test below does. Every
+    // other `type=lab` facility seeded by earlier describe blocks in this
+    // file would otherwise come back too.
     const one = await expectQueryBudget(
       app,
-      (a) => a.get('/facilities/eligible?type=lab&catalogItemCode=budget-item&sort=price'),
+      (a) => a.get('/facilities/eligible?type=lab&q=budget-small&catalogItemCode=budget-item&sort=price'),
       3,
     );
     const fifty = await expectQueryBudget(
       app,
-      (a) => a.get('/facilities/eligible?type=lab&catalogItemCode=budget-item-many&sort=price'),
+      (a) => a.get('/facilities/eligible?type=lab&q=budget-many&catalogItemCode=budget-item-many&sort=price'),
       3,
     );
     expect(one.response.body.facilities).toHaveLength(1);
