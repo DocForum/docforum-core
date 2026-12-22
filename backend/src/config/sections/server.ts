@@ -1,5 +1,14 @@
 import { positiveNumber, requireEnv } from '../helpers';
 
+// Compression (Phase 9, issue #478). Set to false to disable when a
+// upstream proxy (e.g. Nginx, Render) already compresses. Threshold is the
+// minimum response body size in bytes that will be compressed; responses
+// smaller than this are left uncompressed.
+export const compression = {
+  enabled: positiveNumber(process.env.COMPRESSION_ENABLED, 1) !== 0,
+  threshold: positiveNumber(process.env.COMPRESSION_THRESHOLD_BYTES, 1024),
+} as const;
+
 // HTTP server timeouts (Phase 8, issue #335), all in milliseconds.
 // - keepAliveTimeout must stay above the reverse proxy's idle timeout, or
 //   Node closes a pooled connection the proxy is about to reuse and the
