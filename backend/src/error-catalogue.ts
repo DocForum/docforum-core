@@ -1584,6 +1584,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'Fulfillment was requested for a prescription with no items.',
     guidance: 'Issue the prescription with at least one item.',
   },
+  PRESCRIPTION_DUPLICATE_DRUG: {
+    status: 400,
+    module: 'prescriptions',
+    message: 'Duplicate drug in prescription.',
+    meaning: 'The same drug appears more than once in one prescription, whatever its dosage.',
+    guidance: 'List each drug once. A correction is a new prescription with supersedesPrescriptionId.',
+  },
 
   // ---------------------------------------------------------------------------
   // Lab orders
