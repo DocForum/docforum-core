@@ -9,7 +9,7 @@ leave the rest of the file alone.
 
 Base URL: `http://localhost:4000` locally (`PORT` in `.env`). A machine-readable OpenAPI 3.1 spec is generated and committed — see the "OpenAPI specification" section below.
 
-Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found." }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Issue #332.
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found.", "requestId": "<id>" }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Every error body — including the `429` rate-limit response — carries `requestId`, the same id as the `X-Request-Id` response header (issue #551). Issue #332.
 
 ## Health
 
@@ -24,7 +24,7 @@ Request-body errors (issue #333), on every route that parses JSON:
 `express.json()`'s limit), `415 UNSUPPORTED_ENCODING` (unknown
 `Content-Encoding`), `415 UNSUPPORTED_CHARSET`, `400 REQUEST_ABORTED`, and
 `400 INVALID_REQUEST_BODY` (e.g. a corrupt gzip body), all in the
-`{ code, message }` envelope. The lab-result upload keeps its own
+`{ code, message, requestId }` envelope. The lab-result upload keeps its own
 `413 LAB_RESULT_TOO_LARGE`.
 
 ## Auth (`/auth`) — `backend/src/modules/auth`
@@ -360,7 +360,7 @@ are carried as `BigInt` end to end. A facility with no published price is
 | `GET /facilities/:facilityId/prices` | none | query: `catalogItemCode?`, `asset?` | The facility's full price history, newest first: `{ prices: [{ id, facilityId, catalogItemCode, asset, amountStroops, effectiveFrom, createdAt }] }`. Public. |
 | `GET /facilities/me/prices` | facility | query: `catalogItemCode?`, `asset?` | Same shape, scoped to the caller's own facility profile (resolved from the access token, so there is no client-supplied id to forge). |
 | `POST /facilities/me/prices` | facility (verified email) | `{ catalogItemCode, amount, asset?, effectiveFrom? }` | Publishes a new version. `amount` is a positive integer string of smallest units (decimals/exponents rejected); `asset` defaults to `native`; `effectiveFrom` defaults to now and may be in the future to schedule a price. `201` with the created version. `409` if that item/asset already has a version with the exact same `effectiveFrom`; `403` for a facility that isn't the caller's. Writes a `FacilityPrice` audit event (`facility_price.created`) in the same transaction. |
-| `POST /facilities` | admin | `{ email, password, name, type, capabilities: [{ capabilityType, detail? }] }` | Creates a facility account (issue #14, PRD OQ-2 — the only creation path; `POST /auth/signup` refuses `facility`). One transaction: `User` (role `facility`, admin-set initial password ≥ 8 chars, `emailVerifiedAt` set since the provider (#17) can't mail a link), `FacilityProfile`, `FacilityCapability` rows, and a `facility.created` `AuditEvent` (ids/counts only). Capabilities must match `type` (`lab` ↔ `lab_test`, `pharmacy` ↔ `medication_dispense`); `detail` is free text (no controlled vocabulary yet). `201` with `{ id, userId, name, type, capabilities, createdAt }` — never the credential. `400` on a type/capability mismatch or empty payload, `409` on a duplicate email. |
+| `POST /facilities` | admin | `{ email, password, name, type, capabilities: [{ capabilityType, detail? }], contactPhone? }` | Creates a facility account (issue #14, PRD OQ-2 — the only creation path; `POST /auth/signup` refuses `facility`). One transaction: `User` (role `facility`, admin-set initial password ≥ 8 chars, `emailVerifiedAt` set since the provider (#17) can't mail a link), `FacilityProfile`, `FacilityCapability` rows, and a `facility.created` `AuditEvent` (ids/counts only). Capabilities must match `type` (`lab` ↔ `lab_test`, `pharmacy` ↔ `medication_dispense`); `detail` is free text (no controlled vocabulary yet). `201` with `{ id, userId, name, type, capabilities, createdAt }` — never the credential. `400` on a type/capability mismatch or empty payload, `409` on a duplicate email. |
 
 Orders: `POST /orders/consultations/:consultationId/{prescriptions,lab-orders}`
 accept **either** a manual `amountStroops` **or** a `catalogItemCode` priced

@@ -88,7 +88,7 @@ describe('Prisma error mapping against a real database', () => {
   ])('%s answers %i with a coded generic message', async (route, status, code, message) => {
     const res = await request(app).post(route);
     expect(res.status).toBe(status);
-    expect(res.body).toEqual({ code, message });
+    expect(res.body).toEqual({ code, message, requestId: expect.any(String) });
     expect(res.text).not.toMatch(LEAKS);
   });
 
