@@ -36,6 +36,28 @@ export function findSpecialties(options: { includeRetired?: boolean } = {}) {
   });
 }
 
+/**
+ * Issue #366: verified-doctor counts per specialty in one grouped query.
+ * The eligibility condition matches `GET /doctors` (verified profile,
+ * accepting new bookings, active account), so the count and public search
+ * can never disagree. Counts doctor-specialty links, not doctors overall.
+ */
+export function countVerifiedDoctorsBySpecialty(specialtyIds: string[]) {
+  if (specialtyIds.length === 0) return Promise.resolve([]);
+  return prisma.doctorSpecialty.groupBy({
+    by: ['specialtyId'],
+    where: {
+      specialtyId: { in: specialtyIds },
+      doctorProfile: {
+        verificationStatus: 'verified',
+        acceptingNewBookings: true,
+        user: { deactivatedAt: null, deletedAt: null },
+      },
+    },
+    _count: { _all: true },
+  });
+}
+
 export function findSpecialtiesByIds(ids: string[], db: DbClient = prisma) {
   return db.specialty.findMany({
     where: { id: { in: ids } },

@@ -82,6 +82,12 @@ async function resolveTargetDoctor(
     throw new HttpError('REFERRAL_TARGET_REQUIRED', 'A referral needs either a target doctor or a target specialty.');
   }
 
+  // Issue #365: hold a transaction-scoped advisory lock for this specialty
+  // while we read the loads and insert, so simultaneous referrals into the
+  // same specialty see each other's inserts instead of picking the same
+  // "least-loaded" doctor (ADR 0008 §3).
+  await referralsRepo.lockRoutingForSpecialty(db, target.targetSpecialtyId);
+
   const eligibleDoctorIds = await doctorsService.listEligibleReferralTargets(target.targetSpecialtyId, [
     referringDoctorId,
     ...excludeDoctorIds,

@@ -239,6 +239,42 @@ describe('referral routing (specialty only)', () => {
     expect(res.body[0].targetDoctorId).not.toBe(res.body[1].targetDoctorId);
   });
 
+  // Issue #365: simultaneous specialty-only referrals must not pile onto one
+  // doctor just because every transaction read the same counts. The advisory
+  // lock per specialty serialises the count-and-insert, so the load stays even.
+  it('spreads simultaneous specialty-only referrals evenly across eligible doctors', async () => {
+    const concurrentSpecialtyId = await makeSpecialty(prisma, `Concurrent ${runId}`);
+    const doctors = [];
+    for (let index = 0; index < 3; index += 1) {
+      doctors.push(await makeDoctor(app, prisma, emailedTokens, runId + 700 + index, { specialtyId: concurrentSpecialtyId }));
+    }
+
+    const consultations = await Promise.all(
+      Array.from({ length: 9 }, () => consultationRitual(app, patient, gp)),
+    );
+    const responses = await Promise.all(
+      consultations.map(({ consultationId }, index) =>
+        createReferral(app, gp, {
+          sourceConsultationId: consultationId,
+          targetSpecialtyId: concurrentSpecialtyId,
+          snapshotNotes: `Concurrent referral ${index}.`,
+        }),
+      ),
+    );
+
+    for (const response of responses) {
+      expect(response.status).toBe(201);
+    }
+    const counts = new Map<string, number>();
+    for (const response of responses) {
+      const targetDoctorId = response.body.targetDoctorId as string;
+      counts.set(targetDoctorId, (counts.get(targetDoctorId) ?? 0) + 1);
+    }
+    const loads = doctors.map((doctor) => counts.get(doctor.profileId) ?? 0);
+    expect(loads.reduce((sum, value) => sum + value, 0)).toBe(9);
+    expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(1);
+  });
+
   // Issue #495: pausing new bookings also excludes a doctor from
   // specialty-only routing, but an explicit (named-doctor) referral to them
   // is unaffected.

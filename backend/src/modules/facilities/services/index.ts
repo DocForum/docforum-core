@@ -21,9 +21,12 @@ import { hashPassword } from '../../auth/services';
 import * as facilitiesRepo from '../repositories';
 import type { Db } from '../repositories';
 import {
+  MAX_BULK_PRICE_CSV_BYTES,
+  MAX_BULK_PRICE_ROWS,
   NATIVE_PRICE_ASSET,
   itemRetiredError,
   parseEffectiveFrom,
+  parsePriceCsv,
   priceOnRequestError,
   selectCurrentPrice,
 } from '../pricing';
@@ -207,6 +210,114 @@ export async function createPriceVersion(
         },
       });
       return price;
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new HttpError('PRICE_EFFECTIVE_FROM_CONFLICT', 'A price for this item and asset already exists with that effectiveFrom.');
+    }
+    throw error;
+  }
+}
+
+/**
+ * Issue #372: bulk CSV import of price versions. Every row goes through the
+ * same single-price validation (`assertCatalogItemCode`, `assertAsset`,
+ * `parseStroopsAmount`, `parseEffectiveFrom`). Validation failures return
+ * per-row errors and write nothing; valid rows are inserted in one
+ * transaction (all-or-nothing) with one audit event carrying the row count.
+ * `dryRun` validates without writing. Rows are append-only versions — no
+ * existing row is ever updated.
+ */
+export async function bulkImportPriceVersions(
+  actor: auditService.AuditActor,
+  facilityId: string,
+  input: { csv: string; dryRun?: boolean },
+): Promise<{ dryRun: boolean; rowCount: number; prices: PriceView[] }> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  await requireFacilityForWrite(actor, facilityId);
+
+  if (typeof input.csv !== 'string' || input.csv.trim().length === 0) {
+    throw new HttpError('INVALID_REQUEST', 'csv is required.');
+  }
+  if (Buffer.byteLength(input.csv, 'utf8') > MAX_BULK_PRICE_CSV_BYTES) {
+    throw new HttpError(
+      'INVALID_REQUEST',
+      `CSV must be at most ${MAX_BULK_PRICE_CSV_BYTES} bytes.`);
+  }
+
+  const parsed = parsePriceCsv(input.csv);
+  if (parsed.rows.length > MAX_BULK_PRICE_ROWS) {
+    throw new HttpError(
+      'INVALID_REQUEST',
+      `A bulk import can contain at most ${MAX_BULK_PRICE_ROWS} rows.`);
+  }
+
+  const errors: Array<{ row: number; message: string }> = [...parsed.errors];
+  const now = new Date();
+  const validRows: Array<{
+    row: number;
+    catalogItemCode: string;
+    asset: string;
+    amount: bigint;
+    effectiveFrom: Date;
+  }> = [];
+  const seen = new Map<string, number>();
+
+  for (const row of parsed.rows) {
+    try {
+      const catalogItemCode = assertCatalogItemCode(row.catalogItemCode);
+      const asset = assertAsset(row.asset);
+      const amount = parseStroopsAmount(row.amount);
+      const effectiveFrom = parseEffectiveFrom(row.effectiveFrom, now);
+      const key = `${catalogItemCode}|${asset}|${effectiveFrom.toISOString()}`;
+      const duplicateRow = seen.get(key);
+      if (duplicateRow !== undefined) {
+        errors.push({
+          row: row.row,
+          message: `Duplicate effectiveFrom for '${catalogItemCode}' (${asset}); already on row ${duplicateRow}.`,
+        });
+        continue;
+      }
+      seen.set(key, row.row);
+      validRows.push({ row: row.row, catalogItemCode, asset, amount, effectiveFrom });
+    } catch (error) {
+      errors.push({ row: row.row, message: error instanceof Error ? error.message : 'Invalid row.' });
+    }
+  }
+
+  if (errors.length > 0) {
+    errors.sort((a, b) => a.row - b.row);
+    throw new HttpError('VALIDATION_FAILED', 'CSV import failed validation.', { errors });
+  }
+  if (validRows.length === 0) {
+    throw new HttpError('INVALID_REQUEST', 'CSV contains no price rows.');
+  }
+
+  if (input.dryRun) {
+    return { dryRun: true, rowCount: validRows.length, prices: [] };
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const prices = await facilitiesRepo.createPriceVersions(
+        tx,
+        facilityId,
+        validRows.map(({ catalogItemCode, asset, amount, effectiveFrom }) => ({
+          catalogItemCode,
+          asset,
+          amount,
+          effectiveFrom,
+        })),
+      );
+      await auditService.record(tx, actor, {
+        entityType: 'FacilityPrice',
+        entityId: facilityId,
+        action: 'facility_price.bulk_imported',
+        fromState: null,
+        toState: 'published',
+        metadata: { facilityId, rowCount: prices.length },
+      });
+      return { dryRun: false, rowCount: prices.length, prices };
     });
   } catch (error) {
     if (isUniqueViolation(error)) {

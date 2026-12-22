@@ -59,6 +59,78 @@ export function priceOnRequestError(catalogItemCode: string): HttpError {
     `This facility has no price for '${catalogItemCode}' yet — price on request.`);
 }
 
+/** Issue #372: bulk CSV import limits. */
+export const MAX_BULK_PRICE_ROWS = 500;
+export const MAX_BULK_PRICE_CSV_BYTES = 256 * 1024;
+export const PRICE_CSV_COLUMNS = ['catalogItemCode', 'asset', 'amount', 'effectiveFrom'] as const;
+
+export interface ParsedPriceCsvRow {
+  /** 1-based physical line number in the uploaded CSV, for error reporting. */
+  row: number;
+  catalogItemCode: string;
+  asset: string | undefined;
+  amount: string;
+  effectiveFrom: string | undefined;
+}
+
+export interface PriceCsvRowError {
+  row: number;
+  message: string;
+}
+
+export interface PriceCsvParseResult {
+  rows: ParsedPriceCsvRow[];
+  errors: PriceCsvRowError[];
+}
+
+/**
+ * Pure CSV parser for the bulk price import (issue #372). Expects the header
+ * `catalogItemCode,asset,amount,effectiveFrom` and does not interpret field
+ * values — the service validates every field with the same single-price
+ * rules, so bulk and single-price validation cannot drift.
+ */
+export function parsePriceCsv(csv: string): PriceCsvParseResult {
+  const rows: ParsedPriceCsvRow[] = [];
+  const errors: PriceCsvRowError[] = [];
+  const lines = csv.split(/\r?\n/);
+  let headerSeen = false;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const lineNumber = index + 1;
+    const rawLine = lines[index]!.trim();
+    if (rawLine === '') continue;
+
+    if (!headerSeen) {
+      headerSeen = true;
+      const columns = rawLine.split(',').map((column) => column.trim());
+      const matches = columns.length === PRICE_CSV_COLUMNS.length && columns.every((column, i) => column === PRICE_CSV_COLUMNS[i]);
+      if (!matches) {
+        errors.push({ row: lineNumber, message: `Header must be ${PRICE_CSV_COLUMNS.join(',')}.` });
+        return { rows, errors };
+      }
+      continue;
+    }
+
+    const columns = rawLine.split(',').map((column) => column.trim());
+    if (columns.length !== PRICE_CSV_COLUMNS.length) {
+      errors.push({ row: lineNumber, message: `Row must have ${PRICE_CSV_COLUMNS.length} columns (${PRICE_CSV_COLUMNS.join(',')}).` });
+      continue;
+    }
+    rows.push({
+      row: lineNumber,
+      catalogItemCode: columns[0]!,
+      asset: columns[1] ? columns[1] : undefined,
+      amount: columns[2]!,
+      effectiveFrom: columns[3] ? columns[3] : undefined,
+    });
+  }
+
+  if (!headerSeen) {
+    errors.push({ row: 1, message: `Header must be ${PRICE_CSV_COLUMNS.join(',')}.` });
+  }
+  return { rows, errors };
+}
+
 /** 422 for a retired item — a stable `ITEM_RETIRED` code so callers
  * distinguish "never had a price" from "stopped offering this item". */
 export function itemRetiredError(catalogItemCode: string): HttpError {

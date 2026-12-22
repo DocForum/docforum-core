@@ -45,8 +45,24 @@ export async function updateMyDoctorProfile(
   return profile;
 }
 
-export function listSpecialties(options: { includeRetired?: boolean } = {}) {
-  return doctorsRepo.findSpecialties(options);
+/**
+ * Issue #366: public list can include each specialty's verified-doctor count
+ * (one grouped query) and filter out empty specialties with `nonEmpty`.
+ */
+export async function listSpecialties(
+  options: { includeRetired?: boolean; withVerifiedDoctorCount?: boolean; nonEmpty?: boolean } = {},
+): Promise<Array<{ id: string; name: string; slug: string; isRetired: boolean; verifiedDoctorCount?: number }>> {
+  const specialties: Array<{ id: string; name: string; slug: string; isRetired: boolean; verifiedDoctorCount?: number }> =
+    await doctorsRepo.findSpecialties(options);
+  if (!options.withVerifiedDoctorCount && !options.nonEmpty) return specialties;
+
+  const counts = await doctorsRepo.countVerifiedDoctorsBySpecialty(specialties.map((specialty) => specialty.id));
+  const countBySpecialty = new Map(counts.map((row) => [row.specialtyId, row._count._all]));
+  const withCounts = specialties.map((specialty) => ({
+    ...specialty,
+    verifiedDoctorCount: countBySpecialty.get(specialty.id) ?? 0,
+  }));
+  return options.nonEmpty ? withCounts.filter((specialty) => specialty.verifiedDoctorCount > 0) : withCounts;
 }
 
 export async function listPublicDoctors(input: {
