@@ -72,7 +72,7 @@ Every route also passes the application middleware, in order:
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
 | `GET /admin/outbox/dead-letters` | `admin` | `authenticate` | — | — | — |
-| `POST /admin/outbox/dead-letters/:id/requeue` | `admin` | `authenticate` | — | — | — |
+| `POST /admin/outbox/dead-letters/:id/requeue` | `admin` | `authenticate` | — | — | `(anonymous)` |
 
 ## `/admin/payments`
 
