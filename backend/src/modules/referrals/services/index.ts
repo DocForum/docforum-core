@@ -806,6 +806,26 @@ export async function expireStaleReferrals(now: Date = new Date()): Promise<{ ex
 }
 
 /**
+ * Issue #506: admin overview section for referrals pending too long. Counts
+ * pending referrals whose last state change (`updatedAt`) is older than
+ * `REFERRAL_PENDING_STALE_DAYS` (default 5, below the TTL) and returns the
+ * oldest one's age in seconds. Counts and age only; no referral or patient
+ * identifiers.
+ */
+export async function stalePendingReferralCounts(
+  now: Date = new Date(),
+): Promise<{ count: number; oldestAgeSeconds: number | null }> {
+  const thresholdMs = config.referrals.pendingStaleDays * 24 * 60 * 60 * 1000;
+  const cutoff = new Date(now.getTime() - thresholdMs);
+  const stats = await referralsRepo.findStalePendingReferralStats(prisma, cutoff);
+  const count = stats._count._all;
+  const oldest = stats._min.updatedAt;
+  const oldestAgeSeconds =
+    count === 0 || !oldest ? null : Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1000));
+  return { count, oldestAgeSeconds };
+}
+
+/**
  * Issue #534: reminds the referring doctor once, shortly before a pending
  * referral's TTL deadline. The reminder window is the same cutoff shape as
  * the expiry sweep above, just `expiryReminderDays` shallower, so a referral
