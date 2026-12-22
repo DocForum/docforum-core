@@ -22,7 +22,7 @@ handlers Express cannot name, which appear as `(anonymous)`.
 
 Every route also passes the application middleware, in order:
 
-`requestId`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `(anonymous)`, `(anonymous)`, `errorHandler`
+`requestId`, `requestLogMiddleware`, `(anonymous)`, `corsMiddleware`, `deadlineMiddleware`, `jsonParser`, `cookieParser`, `queryCountMiddleware`, `(anonymous)`, `(anonymous)`, `errorHandler`
 
 
 ## Application routes
@@ -55,6 +55,7 @@ Every route also passes the application middleware, in order:
 | `POST /admin/specialties/:id/retire` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/feature-flags` | `admin` | `authenticate` | — | — | — |
 | `PATCH /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
+| `DELETE /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/metrics` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/orders/disputes` | `admin` | `authenticate` | — | — | — |
 | `POST /admin/orders/disputes/:id/resolve` | `admin` | `authenticate` | — | — | — |
@@ -136,6 +137,7 @@ Every route also passes the application middleware, in order:
 |---|---|---|---|---|---|
 | `GET /availability/doctors/:doctorProfileId/slots` | _none_ | — | — | — | — |
 | `POST /availability/doctors/:doctorProfileId/slots/generate` | `doctor` | `authenticate` | — | — | — |
+| `POST /availability/doctors/:doctorProfileId/slots/generate-batch` | `doctor` | `authenticate` | — | — | `(anonymous)` |
 | `GET /availability/closures` | _none_ | — | — | — | — |
 | `GET /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |
 | `POST /availability/admin/closures` | `admin` | `authenticate` | — | — | `(anonymous)` |

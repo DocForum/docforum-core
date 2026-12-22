@@ -1,0 +1,1 @@
+Phase 9: make the API client release workflow install from a committed lockfile and grant only the contents permission needed to create GitHub releases (issue #456). The workflow remains tag-triggered and attaches the packed tarball to the GitHub release; it does not publish to npm.

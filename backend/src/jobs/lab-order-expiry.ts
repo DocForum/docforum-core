@@ -92,3 +92,36 @@ export async function expireUnfulfilledOrders(
 ): Promise<number> {
   return (await runExpireUnfulfilledOrders(now, max, options)).expired;
 }
+
+/**
+ * Scheduler for the sweep above (issue #453). Previously an inline hourly
+ * setInterval in src/server.ts with no startup run and failures swallowed.
+ * Runs once at startup like the other expiry sweeps, then on
+ * LAB_ORDER_EXPIRY_SWEEP_INTERVAL_SECONDS (default hourly, as before).
+ * Failures are logged by error type only. Started from src/server.ts only.
+ */
+export function startLabOrderExpiryJob(): () => void {
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void expireUnfulfilledOrders()
+      .then((expired) => {
+        if (expired > 0) {
+          logger.info(`[jobs] lab-order expiry: ${expired} expired`);
+        }
+      })
+      .catch((err) => {
+        logger.error(
+          `[jobs] lab-order expiry failed: ${err instanceof Error ? err.name : typeof err}`,
+        );
+      })
+      .finally(() => {
+        running = false;
+      });
+  };
+  run(); // catch up immediately after a restart, then on the interval
+  const timer = setInterval(run, config.jobs.labOrderExpirySweepIntervalSeconds * 1000);
+  timer.unref();
+  return () => clearInterval(timer);
+}

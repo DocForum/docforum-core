@@ -230,21 +230,31 @@ export interface ListConsultationsFilters {
 
 export async function listMyConsultations(userId: string, filters: ListConsultationsFilters) {
   const limit = filters.limit ?? 20;
-  const appointmentMap = await appointmentsService.getAppointmentContextsForPatient(userId, filters.patientProfileId);
-  const appointmentIds = [...appointmentMap.keys()];
-  if (appointmentIds.length === 0) {
-    return { items: [], nextCursor: null };
-  }
+  // Issue #476: page by the (possibly dependent's) patient profile id through
+  // the appointment relation, instead of first loading every appointment the
+  // caller has ever had. resolveActingProfile still keeps the guardian path
+  // (an ended guardianship throws here, same as before).
+  const patientProfile = await patientsService.resolveActingProfile(userId, filters.patientProfileId);
 
   const before = filters.cursor ? decodeConsultationCursor(filters.cursor) : undefined;
-  const rows = await consultationsRepo.findConsultationsPage(prisma, {
-    appointmentIds,
+  const rows = await consultationsRepo.findConsultationsPageForProfile(prisma, {
+    patientProfileId: patientProfile.id,
     before,
     take: limit + 1,
   });
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
+
+  if (pageRows.length === 0) {
+    return { items: [], nextCursor: null };
+  }
+
+  // One query for context (date, doctor) on just this page's appointments,
+  // not the caller's full history.
+  const appointmentMap = await appointmentsService.getAppointmentContextsByIds(
+    pageRows.map((r) => r.appointmentId),
+  );
 
   const doctorIds = [...new Set(pageRows.map((r) => appointmentMap.get(r.appointmentId)!.doctorProfileId))];
   const doctorSummaries = await doctorsService.getDoctorSummariesByIds(doctorIds);
@@ -270,21 +280,28 @@ export async function listMyConsultations(userId: string, filters: ListConsultat
 
 export async function listDoctorConsultations(userId: string, filters: ListConsultationsFilters) {
   const limit = filters.limit ?? 20;
-  const appointmentMap = await appointmentsService.getAppointmentContextsForDoctor(userId);
-  const appointmentIds = [...appointmentMap.keys()];
-  if (appointmentIds.length === 0) {
-    return { items: [], nextCursor: null };
-  }
+  // Issue #476: page by the doctor profile id through the appointment
+  // relation, instead of first loading every appointment the doctor has
+  // ever had.
+  const doctorProfile = await doctorsService.getMyDoctorProfile(userId);
 
   const before = filters.cursor ? decodeConsultationCursor(filters.cursor) : undefined;
-  const rows = await consultationsRepo.findConsultationsPage(prisma, {
-    appointmentIds,
+  const rows = await consultationsRepo.findConsultationsPageForProfile(prisma, {
+    doctorProfileId: doctorProfile.id,
     before,
     take: limit + 1,
   });
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
+
+  if (pageRows.length === 0) {
+    return { items: [], nextCursor: null };
+  }
+
+  const appointmentMap = await appointmentsService.getAppointmentContextsByIds(
+    pageRows.map((r) => r.appointmentId),
+  );
 
   const patientIds = [...new Set(pageRows.map((r) => appointmentMap.get(r.appointmentId)!.patientProfileId))];
   const patientSummaries = await patientsService.getPatientSummariesByIds(patientIds);
