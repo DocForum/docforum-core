@@ -142,8 +142,16 @@ export function findAppointmentDoctorContext(id: string) {
  * this is what makes the referral cascade (issue #67) at-most-once per
  * real transition, without relying on app-level checks.
  */
+/**
+ * Issue #494: `completedAt` is set in this same conditional UPDATE, never a
+ * separate write — a race between two callers can match the `scheduled` row
+ * at most once, so the timestamp is set exactly once alongside the status.
+ */
 export function updateStatusIfScheduled(db: DbClient, id: string, status: AppointmentStatus) {
-  return db.appointment.updateMany({ where: { id, status: 'scheduled' }, data: { status } });
+  return db.appointment.updateMany({
+    where: { id, status: 'scheduled' },
+    data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
+  });
 }
 
 /**
