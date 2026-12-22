@@ -195,6 +195,17 @@ export function markUserEmailVerified(userId: string, verifiedAt: Date) {
   return prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: verifiedAt, version: { increment: 1 } } });
 }
 
+/** Conditional phone write (issue #450). Compare-and-increment in one
+ * statement so two concurrent PATCHes cannot both succeed. */
+export function updateUserPhone(userId: string, version: number, phone: string | null) {
+  return prisma.user
+    .updateManyAndReturn({
+      where: { id: userId, version, deletedAt: null },
+      data: { phone, version: { increment: 1 } },
+    })
+    .then((rows) => rows[0] ?? null);
+}
+
 // --- Login throttling (Phase 8, issue #35) -------------------------------
 
 export interface ThrottleRow {

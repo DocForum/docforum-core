@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authenticateMfaEnrollmentOrAccess, requireRole } from '../../../middleware/auth';
 import { requireAllowedOrigin } from '../../../middleware/csrf';
+import { requireIfMatch } from '../../../middleware/optimistic-concurrency';
 import { apiRateLimit } from '../../../middleware/rate-limit';
 import * as authController from '../controllers';
 
@@ -39,6 +40,11 @@ authRouter.post('/verify-email/resend', authenticate, authController.resendVerif
 // Phase 8, issue #271 — change account email.
 authRouter.post('/change-email/request', authenticate, authController.requestEmailChange);
 authRouter.post('/change-email/confirm', authController.confirmEmailChange);
+
+// Phase 6, issue #450 — the caller's phone number. GET returns the strong
+// ETag that PATCH must send back in If-Match.
+authRouter.get('/phone', authenticate, authController.getPhone);
+authRouter.patch('/phone', apiRateLimit, authenticate, requireIfMatch, authController.updatePhone);
 
 // Phase 8, issue #35 — admin escape hatch for a lock a legitimate user is
 // stuck behind (a documented script would do too, but an endpoint is easier
