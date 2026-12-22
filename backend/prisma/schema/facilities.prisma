@@ -30,6 +30,18 @@ model FacilityProfile {
   // unknown" (included in eligible results unless openNow=true is requested).
   openingHours Json?
   timeZone     String?
+  // Issue #522: the facility's own public business phone, shown to patients
+  // choosing it from `GET /facilities/eligible` — not a personal number.
+  // Stored normalised to E.164 (e.g. "+2348012345678"); null = not set.
+  contactPhone String?
+  // Issue #521 (PRD FR-13): a small, closed set of accessibility attributes.
+  // Each is true, false, or unknown (the Prisma default, `null`) — unknown
+  // must never collapse into false, so these stay nullable rather than
+  // defaulting to a boolean.
+  stepFreeAccess    Boolean?
+  accessibleToilet  Boolean?
+  accessibleParking Boolean?
+  hearingLoop       Boolean?
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
