@@ -59,7 +59,19 @@ export function createApp() {
   // Phase 8, issue #332: before CORS and every route, so preflights, 401s
   // and error responses carry the headers too.
   app.use(securityHeaders(config.securityHeaders));
-  app.use(cors({ origin: config.corsOrigins, credentials: true, maxAge: config.corsPreflightMaxAgeSeconds }));
+  // Issue #477: only an allowed origin's preflight carries Access-Control-Max-Age;
+  // a disallowed origin gets the same answer as before, with nothing to cache.
+  app.use(
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      const allowed = origin !== undefined && config.corsOrigins.includes(origin);
+      callback(null, {
+        origin: config.corsOrigins,
+        credentials: true,
+        ...(allowed ? { maxAge: config.corsPreflightMaxAgeSeconds } : {}),
+      });
+    }),
+  );
   // Phase 8, issue #335: answer 503 REQUEST_TIMEOUT instead of hanging when
   // a handler stalls. After CORS so the browser can read the 503.
   app.use(requestDeadline());
@@ -76,6 +88,10 @@ export function createApp() {
     compression({
       enabled: config.compression.enabled,
       threshold: config.compression.threshold,
+      // File downloads (the patient export streams with an exact
+      // Content-Length) are sent as-is: compressing would drop that header.
+      filter: (req, res) =>
+        !/^attachment/i.test(String(res.getHeader('Content-Disposition') ?? '')) && compression.filter(req, res),
     }),
   );
   // Unauthenticated requests must not inherit a previous patient's identity.
