@@ -88,10 +88,11 @@ async function resolveTargetDoctor(
   // "least-loaded" doctor (ADR 0008 §3).
   await referralsRepo.lockRoutingForSpecialty(db, target.targetSpecialtyId);
 
-  const eligibleDoctorIds = await doctorsService.listEligibleReferralTargets(target.targetSpecialtyId, [
-    referringDoctorId,
-    ...excludeDoctorIds,
-  ]);
+  const eligibleDoctorIds = await doctorsService.listEligibleReferralTargets(
+    target.targetSpecialtyId,
+    [referringDoctorId, ...excludeDoctorIds],
+    db,
+  );
   if (eligibleDoctorIds.length === 0) {
     throw new HttpError(
       'REFERRAL_NO_ELIGIBLE_TARGET',
@@ -154,16 +155,16 @@ async function prepareReferralTarget(
   // Issue #334: an unknown specialty id gets its own message rather than
   // "no eligible doctor" (routing) or a foreign-key failure (insert).
   if (target.targetSpecialtyId) {
-    await doctorsService.assertSpecialtyExists(target.targetSpecialtyId);
+    await doctorsService.assertSpecialtyExists(target.targetSpecialtyId, db);
   }
   const targetDoctorId = await resolveTargetDoctor(db, referringDoctorId, target, excludeFromRouting);
 
   if (targetDoctorId === referringDoctorId) {
     throw new HttpError('REFERRAL_SELF', 'A doctor cannot refer a patient to themselves.');
   }
-  await doctorsService.assertDoctorVerified(targetDoctorId);
+  await doctorsService.assertDoctorVerified(targetDoctorId, undefined, db);
   if (target.targetSpecialtyId) {
-    await doctorsService.assertDoctorVerifiedInSpecialty(targetDoctorId, target.targetSpecialtyId);
+    await doctorsService.assertDoctorVerifiedInSpecialty(targetDoctorId, target.targetSpecialtyId, db);
   }
 
   const duplicateInBatch = existingTargets.some(
@@ -949,9 +950,9 @@ export async function adminReassign(
       throw new HttpError('REFERRAL_SELF', 'A doctor cannot be referred to themselves.');
     }
     if (referral.targetSpecialtyId) {
-      await doctorsService.assertDoctorVerifiedInSpecialty(input.targetDoctorId, referral.targetSpecialtyId);
+      await doctorsService.assertDoctorVerifiedInSpecialty(input.targetDoctorId, referral.targetSpecialtyId, tx);
     } else {
-      await doctorsService.assertDoctorVerified(input.targetDoctorId);
+      await doctorsService.assertDoctorVerified(input.targetDoctorId, undefined, tx);
     }
     if (input.targetDoctorId === referral.targetDoctorId) {
       throw new HttpError('REFERRAL_ADMIN_TARGET_DUPLICATE', 'Referral already targets that doctor.');

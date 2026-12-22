@@ -266,7 +266,7 @@ describe('referral routing (specialty only)', () => {
     );
 
     for (const response of responses) {
-      expect(response.status).toBe(201);
+      expect(response.status, response.text).toBe(201);
     }
     const counts = new Map<string, number>();
     for (const response of responses) {

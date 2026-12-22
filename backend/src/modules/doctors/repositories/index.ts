@@ -476,8 +476,12 @@ export function updateVerificationStatus(db: DbClient, id: string, status: Verif
  * still active. Selection among them happens in the referrals module —
  * this module only answers "who is eligible?".
  */
-export function findEligibleDoctorsForSpecialty(specialtyId: string, excludeDoctorProfileIds: string[]) {
-  return prisma.doctorSpecialty.findMany({
+export function findEligibleDoctorsForSpecialty(
+  specialtyId: string,
+  excludeDoctorProfileIds: string[],
+  db: DbClient = prisma,
+) {
+  return db.doctorSpecialty.findMany({
     where: {
       specialtyId,
       ...(excludeDoctorProfileIds.length > 0 ? { doctorProfileId: { notIn: excludeDoctorProfileIds } } : {}),

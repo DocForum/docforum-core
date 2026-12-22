@@ -331,8 +331,8 @@ export async function assertAcceptingNewBookings(doctorProfileId: string, db: Db
 /** Throws 422 when `specialtyId` names no specialty in the catalog. Lets
  * callers (referral creation, issue #334) give a specific message instead of
  * relying on a foreign-key failure or a misleading downstream error. */
-export async function assertSpecialtyExists(specialtyId: string) {
-  const specialty = await doctorsRepo.findSpecialtyById(specialtyId);
+export async function assertSpecialtyExists(specialtyId: string, db: DbClient = prisma) {
+  const specialty = await doctorsRepo.findSpecialtyById(specialtyId, db);
   if (!specialty) {
     throw new HttpError('SPECIALTY_NOT_FOUND', 'The target specialty does not exist.');
   }
@@ -341,8 +341,8 @@ export async function assertSpecialtyExists(specialtyId: string) {
 
 /** Doctor's specialty ids — used by referral creation to denormalise the
  * target specialty onto the referral for the loop guard. */
-export async function listDoctorSpecialtyIds(doctorProfileId: string) {
-  const specialties = await doctorsRepo.findDoctorSpecialties(doctorProfileId);
+export async function listDoctorSpecialtyIds(doctorProfileId: string, db: DbClient = prisma) {
+  const specialties = await doctorsRepo.findDoctorSpecialties(doctorProfileId, db);
   return specialties.map((link) => link.specialtyId);
 }
 
@@ -355,8 +355,12 @@ export async function listDoctorSpecialtyIds(doctorProfileId: string) {
  * only owns the definition of eligibility, so the manual and routed
  * paths cannot drift apart.
  */
-export async function listEligibleReferralTargets(specialtyId: string, excludeDoctorProfileIds: string[] = []) {
-  const rows = await doctorsRepo.findEligibleDoctorsForSpecialty(specialtyId, excludeDoctorProfileIds);
+export async function listEligibleReferralTargets(
+  specialtyId: string,
+  excludeDoctorProfileIds: string[] = [],
+  db: DbClient = prisma,
+) {
+  const rows = await doctorsRepo.findEligibleDoctorsForSpecialty(specialtyId, excludeDoctorProfileIds, db);
   return rows.map((row) => row.doctorProfileId);
 }
 
