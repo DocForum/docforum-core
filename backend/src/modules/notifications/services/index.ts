@@ -169,9 +169,15 @@ export async function notify<T extends NotificationType>(
   return notification;
 }
 
+// Issue #548: `types` filters both list endpoints DB-side, alongside
+// `unreadOnly`. A cursor is only valid under the same filter it was issued
+// under — paging with a different `type` than the page that produced the
+// cursor silently skips or repeats rows, since the cursor only encodes
+// `(createdAt, id)`, not which filter produced it. Callers must keep the
+// filter fixed across a paging sequence.
 export async function listMyNotifications(
   userId: string,
-  options: { unreadOnly: boolean; limit: number; cursor?: string },
+  options: { unreadOnly: boolean; limit: number; cursor?: string; types?: NotificationType[] },
 ) {
   const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
   const rows = await notificationsRepo.listNotifications(userId, { ...options, cursor });
@@ -180,8 +186,8 @@ export async function listMyNotifications(
   return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]) : null };
 }
 
-export function getUnreadCount(userId: string) {
-  return notificationsRepo.countUnread(userId);
+export function getUnreadCount(userId: string, types?: NotificationType[]) {
+  return notificationsRepo.countUnread(userId, types);
 }
 
 export async function markMyNotificationRead(userId: string, id: string) {

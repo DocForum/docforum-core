@@ -129,6 +129,64 @@ describe('notification inbox', () => {
     expect(after.body.count).toBe(0);
   });
 
+  it('filters the inbox and unread-count by type, rejecting unknown types with a 400 (issue #548)', async () => {
+    await notifications.markAllMyNotificationsRead(owner.id);
+    await notifications.notify(owner.id, 'booking_confirmed', {
+      appointmentId: '00000000-0000-4000-8000-000000000201',
+    });
+    await notifications.notify(owner.id, 'results_available', {
+      labOrderId: '00000000-0000-4000-8000-000000000202',
+    });
+    await notifications.notify(owner.id, 'payment_refunded', {
+      paymentIntentId: '00000000-0000-4000-8000-000000000203',
+    });
+
+    const singleType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(singleType.status).toBe(200);
+    expect(singleType.body.items).toHaveLength(1);
+    expect(singleType.body.items[0].type).toBe('booking_confirmed');
+
+    const multiType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed,results_available' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(multiType.status).toBe(200);
+    expect(multiType.body.items.map((item: { type: string }) => item.type).sort()).toEqual([
+      'booking_confirmed',
+      'results_available',
+    ]);
+
+    const unfiltered = await request(app).get('/notifications').set('Authorization', `Bearer ${owner.token}`);
+    expect(unfiltered.body.items).toHaveLength(3);
+
+    const invalidType = await request(app)
+      .get('/notifications')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidType.status).toBe(400);
+
+    const filteredCount = await request(app)
+      .get('/notifications/unread-count')
+      .query({ type: 'booking_confirmed,results_available' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(filteredCount.status).toBe(200);
+    expect(filteredCount.body.count).toBe(2);
+
+    const unfilteredCount = await request(app)
+      .get('/notifications/unread-count')
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(unfilteredCount.body.count).toBe(3);
+
+    const invalidCount = await request(app)
+      .get('/notifications/unread-count')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidCount.status).toBe(400);
+  });
+
   it('keeps the in-app write when a channel adapter fails', async () => {
     const unregister = notifications.registerChannelAdapter({ channel: 'email', send: async () => { throw new Error('provider failure'); } });
     try {
