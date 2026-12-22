@@ -18,6 +18,7 @@ import { startLabOrderExpiryJob } from './jobs/lab-order-expiry';
 import { startRetentionPruneJob } from './jobs/retention-prunes';
 import { prisma } from './db/prisma-client';
 import { startNotificationFanout } from './modules/notifications/services';
+import { startFlagCacheInvalidation } from './modules/flags/services';
 import { beginShutdown } from './health/shutdown';
 
 const app = createApp();
@@ -53,6 +54,9 @@ const stopLabOrderExpiry = startLabOrderExpiryJob();
 // Cross-instance real-time notification fan-out (Phase 6, issue #330): a
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopNotificationFanout = startNotificationFanout();
+// Cross-instance feature-flag cache invalidation (Phase 8, issue #511): a
+// dedicated Postgres LISTEN connection, reconnected on loss.
+const stopFlagCacheInvalidation = startFlagCacheInvalidation();
 
 // Startup logging via the structured logger (Phase 9, issue #341)
 logger.info('backend startup starting');
@@ -95,6 +99,7 @@ async function shutdown(signal: string) {
   stopConsultationSignOff();
   stopAuthTokenPrune();
   await stopNotificationFanout();
+  await stopFlagCacheInvalidation();
   // Give the load balancer time to observe the not-ready answer before the
   // listener closes (issue #546). Default 0 keeps the previous timing.
   if (config.shutdownReadinessGraceMs > 0) {

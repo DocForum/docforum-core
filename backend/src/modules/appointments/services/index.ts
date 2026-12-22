@@ -46,6 +46,17 @@ export async function bookSlot(actor: auditService.AuditActor, availabilitySlotI
   const patientProfile = await patientsService.resolveActingProfile(actor.userId, patientProfileId);
 
   return prisma.$transaction(async (tx) => {
+    // Issue #495: checked BEFORE the claim, inside the same transaction, so
+    // a paused doctor's slot is refused without ever touching the DB-level
+    // conditional UPDATE that is the actual double-booking guarantee (hard
+    // rule 2) — this is purely an earlier, cheaper exit, not a replacement
+    // for it.
+    const slotForFlagCheck = await availabilityService.getSlot(tx, availabilitySlotId);
+    if (!slotForFlagCheck) {
+      throw new HttpError('SLOT_NOT_FOUND', 'Slot not found.');
+    }
+    await doctorsService.assertAcceptingNewBookings(slotForFlagCheck.doctorProfileId, tx);
+
     const claimed = await availabilityService.claimOpenSlot(tx, availabilitySlotId);
     if (!claimed) {
       const slot = await availabilityService.getSlot(tx, availabilitySlotId);

@@ -136,11 +136,12 @@ export async function replaceDoctorSpecialties(
 export function searchVerifiedDoctorIds(input: {
   query: string | null;
   specialtySlug: string | null;
+  language: string | null;
   cursor: string | null;
   take: number;
   doctorIds?: string[] | null;
 }) {
-  const { query, specialtySlug, cursor, take, doctorIds = null } = input;
+  const { query, specialtySlug, language, cursor, take, doctorIds = null } = input;
   if (doctorIds !== null && doctorIds.length === 0) {
     return Promise.resolve([]);
   }
@@ -158,9 +159,11 @@ export function searchVerifiedDoctorIds(input: {
       LEFT JOIN "DoctorSpecialty" AS assignment ON assignment."doctorProfileId" = doctor."id"
       LEFT JOIN "Specialty" AS specialty ON specialty."id" = assignment."specialtyId"
       WHERE doctor."verificationStatus" = 'verified'
+        AND doctor."acceptingNewBookings" = true
         AND u."deactivatedAt" IS NULL
         AND u."deletedAt" IS NULL
         AND (${doctorIds}::text[] IS NULL OR doctor."id" = ANY(${doctorIds}::text[]))
+        AND (${language}::text IS NULL OR ${language}::text = ANY(doctor."languages"))
         AND (
           ${specialtySlug}::text IS NULL OR EXISTS (
             SELECT 1
@@ -316,11 +319,12 @@ export function searchSymptoms(query: string | null, take: number) {
  * the weight, so pagination is identical. */
 export function searchVerifiedDoctorIdsForSymptom(input: {
   symptomId: string;
+  language: string | null;
   cursor: string | null;
   take: number;
   doctorIds?: string[] | null;
 }) {
-  const { symptomId, cursor, take, doctorIds = null } = input;
+  const { symptomId, language, cursor, take, doctorIds = null } = input;
   if (doctorIds !== null && doctorIds.length === 0) {
     return Promise.resolve([]);
   }
@@ -340,9 +344,11 @@ export function searchVerifiedDoctorIdsForSymptom(input: {
       JOIN "DoctorSpecialty" AS assignment ON assignment."doctorProfileId" = doctor."id"
       JOIN mapped ON mapped."specialtyId" = assignment."specialtyId"
       WHERE doctor."verificationStatus" = 'verified'
+        AND doctor."acceptingNewBookings" = true
         AND u."deactivatedAt" IS NULL
         AND u."deletedAt" IS NULL
         AND (${doctorIds}::text[] IS NULL OR doctor."id" = ANY(${doctorIds}::text[]))
+        AND (${language}::text IS NULL OR ${language}::text = ANY(doctor."languages"))
       GROUP BY doctor."id"
     ), cursor_row AS (
       SELECT "id", score FROM ranked WHERE "id" = ${cursor}::text
@@ -373,6 +379,8 @@ export async function findPublicDoctorDetails(ids: string[]) {
     select: {
       id: true,
       fullName: true,
+      languages: true,
+      acceptingNewBookings: true,
       specialties: {
         orderBy: { specialty: { name: 'asc' } },
         select: { specialty: { select: { id: true, name: true, slug: true } } },
@@ -391,6 +399,8 @@ export function findDoctorProfileById(id: string, db: DbClient = prisma) {
 export interface UpdateDoctorProfileInput {
   fullName?: string;
   timeZone?: string;
+  acceptingNewBookings?: boolean;
+  languages?: string[];
 }
 
 export function updateDoctorProfile(id: string, version: number, input: UpdateDoctorProfileInput) {
@@ -402,6 +412,12 @@ export function updateDoctorProfile(id: string, version: number, input: UpdateDo
   }
   if (input.timeZone !== undefined) {
     data.timeZone = input.timeZone;
+  }
+  if (input.acceptingNewBookings !== undefined) {
+    data.acceptingNewBookings = input.acceptingNewBookings;
+  }
+  if (input.languages !== undefined) {
+    data.languages = input.languages;
   }
   return prisma.doctorProfile
     .updateManyAndReturn({
@@ -443,7 +459,10 @@ export function findEligibleDoctorsForSpecialty(specialtyId: string, excludeDoct
     where: {
       specialtyId,
       ...(excludeDoctorProfileIds.length > 0 ? { doctorProfileId: { notIn: excludeDoctorProfileIds } } : {}),
-      doctorProfile: { verificationStatus: 'verified', user: { deactivatedAt: null } },
+      // Issue #495: a doctor who has paused new bookings is not an eligible
+      // specialty-only referral target. A referral naming them explicitly by
+      // id bypasses this — it is not routed through this eligibility list.
+      doctorProfile: { verificationStatus: 'verified', acceptingNewBookings: true, user: { deactivatedAt: null } },
     },
     select: { doctorProfileId: true },
     orderBy: { doctorProfileId: 'asc' },

@@ -7,12 +7,21 @@
 import type { Role } from '@prisma/client';
 import { config } from '../../../config';
 import { prisma } from '../../../db/prisma-client';
+import { HttpError } from '../../../http-error';
 import * as auditService from '../../audit/services';
 import * as flagsRepo from '../repositories';
 import { evaluateRule, type FlagRule, type FlagSubject } from '../evaluate';
+import {
+  createFlagCacheInvalidationListener,
+  type FlagCacheInvalidationState,
+} from '../cache-invalidation';
 
 /** ADR 0005: the patient-wallet funding mode, the first flag user. */
 export const WALLET_FUNDING_FLAG = 'payments.wallet_funding';
+
+/** Keys still referenced by code; deleting one would silently change behaviour. */
+export const KNOWN_FEATURE_FLAG_KEYS = [WALLET_FUNDING_FLAG] as const;
+const knownFeatureFlagKeySet = new Set<string>(KNOWN_FEATURE_FLAG_KEYS);
 
 export interface FeatureFlagView extends FlagRule {
   key: string;
@@ -33,6 +42,18 @@ let cache: { loadedAt: number; flags: Map<string, FeatureFlagView> } | null = nu
 /** Drop the in-memory copy (an admin change in this process, or a test). */
 export function invalidateFlagCache(): void {
   cache = null;
+}
+
+const cacheInvalidation = createFlagCacheInvalidationListener(invalidateFlagCache);
+
+/** Start the cross-instance LISTEN connection (called from src/server.ts). */
+export function startFlagCacheInvalidation(): () => Promise<void> {
+  cacheInvalidation.start();
+  return () => cacheInvalidation.stop();
+}
+
+export function getFlagCacheInvalidationState(): FlagCacheInvalidationState {
+  return cacheInvalidation.state();
 }
 
 async function loadFlags(now = Date.now()): Promise<Map<string, FeatureFlagView>> {
@@ -132,6 +153,10 @@ export async function updateFlag(actor: auditService.AuditActor, key: string, pa
         allowUserCount: next.allowUserIds.length,
       },
     });
+    // Inside the transaction: Postgres delivers NOTIFY only when it commits.
+    if (config.notificationFanout.driver !== 'local') {
+      await flagsRepo.notifyFlagChange(tx, key);
+    }
     return row;
   });
   invalidateFlagCache();
@@ -144,4 +169,38 @@ export async function updateFlag(actor: auditService.AuditActor, key: string, pa
     allowUserIds: saved.allowUserIds,
     updatedAt: saved.updatedAt,
   };
+}
+
+/**
+ * Delete a retired flag and record `feature_flag.deleted` in the same
+ * transaction. Keys still referenced in code are refused with 409; unknown
+ * keys are 404. Metadata carries counts only, never allowlisted user ids.
+ */
+export async function deleteFlag(actor: auditService.AuditActor, key: string): Promise<void> {
+  if (knownFeatureFlagKeySet.has(key)) {
+    throw new HttpError('FLAG_IN_USE', 'This feature flag is still referenced in code and cannot be deleted.');
+  }
+  await prisma.$transaction(async (tx) => {
+    const before = await flagsRepo.findFlag(tx, key);
+    if (!before) throw new HttpError('FLAG_NOT_FOUND', 'Feature flag not found.');
+    const deleted = await flagsRepo.deleteFlag(tx, key);
+    if (deleted.count === 0) throw new HttpError('FLAG_NOT_FOUND', 'Feature flag not found.');
+    await auditService.record(tx, actor, {
+      entityType: 'FeatureFlag',
+      entityId: key,
+      action: 'feature_flag.deleted',
+      fromState: before.enabled ? 'enabled' : 'disabled',
+      toState: null,
+      metadata: {
+        rolloutPercent: before.rolloutPercent,
+        allowRoleCount: before.allowRoles.length,
+        allowUserCount: before.allowUserIds.length,
+      },
+    });
+    // Inside the transaction: Postgres delivers NOTIFY only when it commits.
+    if (config.notificationFanout.driver !== 'local') {
+      await flagsRepo.notifyFlagChange(tx, key);
+    }
+  });
+  invalidateFlagCache();
 }
