@@ -678,5 +678,35 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
       expect(res.status).toBe(409);
       expect(res.body.code).toBe('CONSULTATION_THREAD_CLOSED');
     });
+
+    // Issue #494: once Appointment.completedAt exists, it anchors the
+    // window, not Consultation.createdAt — a consultation row that looks
+    // old by its own createdAt stays open if its appointment completed
+    // recently.
+    it('anchors the closing window on Appointment.completedAt when present, not Consultation.createdAt', async () => {
+      const consultation = await prisma.consultation.findUniqueOrThrow({ where: { id: secondConsultationId } });
+      await prisma.appointment.update({
+        where: { id: consultation.appointmentId },
+        data: { completedAt: new Date() },
+      });
+
+      const res = await request(app)
+        .post(`/consultations/${secondConsultationId}/messages`)
+        .set(auth(tokens.patient))
+        .send({ body: 'thread should still be open' });
+      expect(res.status).toBe(201);
+
+      // An old completedAt still closes the thread, same rule, new anchor.
+      await prisma.appointment.update({
+        where: { id: consultation.appointmentId },
+        data: { completedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
+      });
+      const aged = await request(app)
+        .post(`/consultations/${secondConsultationId}/messages`)
+        .set(auth(tokens.patient))
+        .send({ body: 'thread should be closed now' });
+      expect(aged.status).toBe(409);
+      expect(aged.body.code).toBe('CONSULTATION_THREAD_CLOSED');
+    });
   });
 });

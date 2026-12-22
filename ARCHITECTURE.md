@@ -25,7 +25,7 @@ See `PRD.md` for product scope and `ARCHITECTURE_ESSENTIALS.md` for the quick-re
 | Backend framework | Express 5 — **decided 2026-09-14**, resolving the "(or Fastify)" either/or | Minimal, unopinionated, matches "modular monolith" — avoid a heavy framework that fights the module boundaries. Express 5's native async-handler error forwarding (rejected promises reach the error middleware without a manual wrapper) was a real factor, not just familiarity. |
 | Request validation | Zod | Not originally listed here — added alongside Phase 1's real request bodies. Schemas live per-module (`modules/*/validation.ts`), thrown `ZodError`s are caught centrally by `middleware/error-handler.ts`. |
 | Password hashing | bcryptjs | Pure-JS, not a native bcrypt binding — one less native build dependency for a repo with no other native deps yet. |
-| Database | PostgreSQL | Relational integrity is critical (bookings, orders, referrals all have strict FK/state constraints); JSONB available for the flexible parts (intake payload). |
+| Database | PostgreSQL — **major version 18** everywhere (local Compose, CI's embedded-Postgres test suite, k6 load tests and the backup restore drill — issue #486); update all four together if this ever changes | Relational integrity is critical (bookings, orders, referrals all have strict FK/state constraints); JSONB available for the flexible parts (intake payload). |
 | ORM / schema | Prisma 7, with the `@prisma/adapter-pg` (node-postgres) driver adapter — **upgraded 2026-10-16 to clear a high-severity advisory; see `docs/adr/0006`** | Schema-as-code, migrations, keeps `backend/prisma/schema.prisma` as the single source of truth for data models (mirrors §4 below). Two v7 facts that constrain where code goes: (a) there is no Rust query engine any more, so the client must be constructed with a driver adapter (`src/db/prisma-client.ts`) — bare `new PrismaClient()` throws; (b) the CLI's datasource URL lives in `backend/prisma.config.ts`, not in the schema's `datasource` block. The `prisma-client-js` generator is retained deliberately, so the client still generates into `node_modules/@prisma/client` and this backend stays CommonJS (see §3 note on `@docforum/escrow-sdk` being ESM-only). Requires Node >= 20.19. |
 | Auth | JWT access + refresh tokens, role claims (`patient` \| `doctor` \| `facility` \| `admin`) | Simple, stateless for API scaling; refresh rotation for security. |
 | Frontend | React + TypeScript, Vite | Fast dev loop, standard choice, no framework lock-in beyond React. |
@@ -361,9 +361,9 @@ writes use the module's service, never the table.
 `POST /consultations/:id/messages` appends (verified email required);
 `GET /consultations/:id/messages?cursor=&limit=` pages oldest-first by
 `(created_at, id)`. A thread stops accepting messages
-`CONSULTATION_THREAD_CLOSE_AFTER_DAYS` (default 7) after `Consultation.createdAt`
-— the close moment used as the completion anchor until `Appointment.completedAt`
-exists; late writes get `409 CONSULTATION_THREAD_CLOSED`. Each append writes a
+`CONSULTATION_THREAD_CLOSE_AFTER_DAYS` (default 7) after `Appointment.completedAt`
+(issue #494; falling back to `Consultation.createdAt` for a row completed
+before that column existed); late writes get `409 CONSULTATION_THREAD_CLOSED`. Each append writes a
 `consultation.message_sent` audit event and an outbox event
 (`consultation.message.created`, payload carries the recipient user id, null for
 a dependent profile) in the same transaction — that outbox row is the Phase 6

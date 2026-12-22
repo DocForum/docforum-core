@@ -303,6 +303,52 @@ describe('booking concurrency', () => {
     expect(rescheduleRes.body.message).toMatch(/doctor is not verified/i);
   });
 
+  // Issue #495: a doctor who has paused new bookings refuses direct booking
+  // of their open slots with a coded 409, checked before the slot claim.
+  it('refuses direct booking of a doctor who has paused new bookings, without consuming the slot claim', async () => {
+    const pausedDocSignup = await request(app).post('/auth/signup').send({
+      role: 'doctor',
+      email: `paused-doc-${runId}@example.com`,
+      password: 'longenough123',
+      fullName: 'Paused Doctor',
+    });
+    const pausedToken = pausedDocSignup.body.accessToken as string;
+    const meRes = await request(app).get('/doctors/me').set('Authorization', `Bearer ${pausedToken}`);
+    const pausedDocId = meRes.body.id as string;
+    await prisma.doctorProfile.update({
+      where: { id: pausedDocId },
+      data: { verificationStatus: 'verified', acceptingNewBookings: false },
+    });
+
+    const futureSlot = await prisma.availabilitySlot.create({
+      data: {
+        doctorProfileId: pausedDocId,
+        status: 'open',
+        startTime: new Date(Date.now() + 72 * 3600_000),
+        endTime: new Date(Date.now() + 72 * 3600_000 + 1800_000),
+      },
+    });
+
+    const bookRes = await request(app)
+      .post('/appointments')
+      .set('Authorization', `Bearer ${patientTokens[1]}`)
+      .send({ availabilitySlotId: futureSlot.id });
+    expect(bookRes.status).toBe(409);
+    expect(bookRes.body.code).toBe('DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS');
+
+    // The refusal must not have claimed the slot at the DB level.
+    const slotAfter = await prisma.availabilitySlot.findUniqueOrThrow({ where: { id: futureSlot.id } });
+    expect(slotAfter.status).toBe('open');
+
+    // Resuming bookings lets the same slot be booked normally.
+    await prisma.doctorProfile.update({ where: { id: pausedDocId }, data: { acceptingNewBookings: true } });
+    const resumedRes = await request(app)
+      .post('/appointments')
+      .set('Authorization', `Bearer ${patientTokens[1]}`)
+      .send({ availabilitySlotId: futureSlot.id });
+    expect(resumedRes.status).toBe(201);
+  });
+
   it('prevents overlapping slots when mixing lengths and enforces DB exclusion constraint (issue #287)', async () => {
     const [doctor] = await prisma.doctorProfile.findMany({ where: { verificationStatus: 'verified' }, take: 1 });
     const availabilityService = await import('../../src/modules/availability/services/index.js');

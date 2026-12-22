@@ -6,7 +6,7 @@ import { config } from '../../src/config';
 // you add a section.
 const KEYS = [
   'accessLog', 'accountPurge', 'adminInvites', 'appBaseUrl', 'appointments', 'auth', 'availability', 'consultations', 'cookie', 'corsOrigins',
-  'databaseUrl', 'expirySweeps', 'featureFlags', 'fileScanning', 'http', 'idempotency', 'jwt', 'labOrders', 'labResults', 'log', 'loginThrottle', 'notificationFanout', 'notificationRetention',
+  'databaseUrl', 'expirySweeps', 'featureFlags', 'fileScanning', 'http', 'idempotency', 'jobs', 'jwt', 'labOrders', 'labResults', 'log', 'loginThrottle', 'notificationFanout', 'notificationRetention',
   'notifications', 'objectStorage', 'orders', 'outbox', 'passwordReset', 'patientExport', 'patients', 'payments', 'port', 'publicApiBaseUrl', 'rateLimit',
   'referrals', 'securityHeaders', 'sep10', 'sessions', 'shutdownReadinessGraceMs', 'tokenPrune', 'trustProxy', 'twoFactor', 'walletLink',
 ];

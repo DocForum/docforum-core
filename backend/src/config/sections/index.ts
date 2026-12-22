@@ -14,6 +14,7 @@ export * from './expirySweeps';
 export * from './featureFlags';
 export * from './fileScanning';
 export * from './idempotency';
+export * from './jobs';
 export * from './jwt';
 export * from './labOrders';
 export * from './labResults';
