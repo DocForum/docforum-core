@@ -33,6 +33,7 @@ export function createReferral(db: DbClient, data: CreateReferralData) {
  * work, so it must stop steering where future referrals land. Doctors
  * with no rows are simply absent from the result (load = 0).
  */
+
 /**
  * Issue #365: serialise specialty-only routing per specialty for the rest of
  * the transaction. Without it, concurrent referrals into the same specialty
@@ -42,7 +43,8 @@ export function createReferral(db: DbClient, data: CreateReferralData) {
  * to a stable bigint lock key.
  */
 export function lockRoutingForSpecialty(db: DbClient, specialtyId: string) {
-  return db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${specialtyId}, 0))`;
+  // Cast the void return to text: Prisma cannot deserialize `void`.
+  return db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${specialtyId}, 0))::text AS lock`;
 }
 
 export function countActiveReferralsByTargetDoctor(db: DbClient, targetDoctorIds: string[]) {

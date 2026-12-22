@@ -46,6 +46,7 @@ facilitiesRouter.post(
 // in the service.
 facilitiesRouter.post(
   '/me/prices/bulk',
+  apiRateLimit,
   authenticate,
   requireRole('facility'),
   requireVerifiedEmail,

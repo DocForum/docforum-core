@@ -249,9 +249,12 @@ describe('referral routing (specialty only)', () => {
       doctors.push(await makeDoctor(app, prisma, emailedTokens, runId + 700 + index, { specialtyId: concurrentSpecialtyId }));
     }
 
-    const consultations = await Promise.all(
-      Array.from({ length: 9 }, () => consultationRitual(app, patient, gp)),
-    );
+    // Build the consultations one at a time: consultationRitual generates
+    // slots for the same doctor/day, which collides if run in parallel.
+    const consultations = [];
+    for (let index = 0; index < 9; index += 1) {
+      consultations.push(await consultationRitual(app, patient, gp));
+    }
     const responses = await Promise.all(
       consultations.map(({ consultationId }, index) =>
         createReferral(app, gp, {
