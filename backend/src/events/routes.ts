@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requireRole } from '../middleware/auth';
+import { apiRateLimit } from '../middleware/rate-limit';
 import { auditActor } from '../middleware/request-id';
 import { listDeadLetterEvents, requeueDeadLetterEvent } from './index';
 
@@ -12,7 +13,7 @@ outboxAdminRouter.get('/dead-letters', authenticate, requireRole('admin'), async
 	res.status(200).json({ items });
 });
 
-outboxAdminRouter.post('/dead-letters/:id/requeue', authenticate, requireRole('admin'), async (req, res) => {
+outboxAdminRouter.post('/dead-letters/:id/requeue', apiRateLimit, authenticate, requireRole('admin'), async (req, res) => {
 	const id = z.string().uuid().parse(req.params.id);
 	const event = await requeueDeadLetterEvent(id, auditActor(req));
 	res.status(200).json(event);
