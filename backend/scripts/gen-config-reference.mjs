@@ -227,6 +227,19 @@ function isSecretVarName(name) {
 
 const cell = (value) => String(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
+// Independent of whether the *variable name* looks secret (ESCROW_TOKEN_ID,
+// PAYMENT_ASSETS — this repo's own public testnet contract ids and issuer
+// key, never a secret), some committed defaults embed a long opaque
+// base64/base32/hex-ish token. A page that exists to document shape and
+// defaults has no reason to reproduce the literal value, and a secret
+// scanner (gitleaks, issue #526 PR CI) cannot tell a public Stellar
+// contract/account id apart from real key material at a glance — so this
+// redacts the token itself, not the variable, keeping any surrounding JSON
+// shape intact.
+function redactOpaqueTokens(value) {
+  return value.replace(/\b[A-Za-z0-9+/=]{40,}\b/g, (token) => `<${token.length}-char value — see .env.example>`);
+}
+
 function renderTable(names, envVars, requiredSet) {
   const lines = ['| Variable | Default | Unit | Required in production | Description |', '|---|---|---|---|---|'];
   for (const name of names) {
@@ -235,7 +248,7 @@ function renderTable(names, envVars, requiredSet) {
     const defaultCell = secret
       ? (info.default ? '*(secret — see `.env.example`)*' : '*(unset — secret)*')
       : info.default
-        ? `\`${info.default}\``
+        ? `\`${redactOpaqueTokens(info.default)}\``
         : info.commented
           ? '*(unset)*'
           : '*(empty)*';

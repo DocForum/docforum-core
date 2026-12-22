@@ -294,16 +294,28 @@ export function listEligibleFacilityProfiles(
 
   if (!filters.near) {
     const orderBy = price === undefined ? Prisma.sql`"name" ASC` : priceOrderBy;
+    // Wrapped in a CTE (not a plain SELECT ... ORDER BY) on purpose: Postgres
+    // only resolves a bare output-column alias in ORDER BY (e.g. a lone
+    // `"distanceKm"`), not one used inside a larger expression like
+    // `("priceAmount" IS NULL OR "priceRetired")` — there it looks for an
+    // *input* column instead and fails with "column does not exist" (42703),
+    // since "priceAmount" is just this query's own output alias, not a real
+    // column of fp/u/price. Once this is a derived table ("qualified"), its
+    // output columns become genuine input columns of the outer SELECT, so
+    // the same ORDER BY expression resolves correctly either way.
     return prisma.$queryRaw<EligibleFacilityRow[]>(Prisma.sql`
-      SELECT
-        fp."id", fp."name", fp."type"::text AS "type", fp."address",
-        NULL::float8 AS "distanceKm", fp."openingHours", fp."timeZone",
-        ${priceSelect}
-      FROM "FacilityProfile" fp
-      JOIN "User" u ON u."id" = fp."userId"
-      ${priceJoin}
-      WHERE u."deactivatedAt" IS NULL
-        AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+      WITH qualified AS (
+        SELECT
+          fp."id", fp."name", fp."type"::text AS "type", fp."address",
+          NULL::float8 AS "distanceKm", fp."openingHours", fp."timeZone",
+          ${priceSelect}
+        FROM "FacilityProfile" fp
+        JOIN "User" u ON u."id" = fp."userId"
+        ${priceJoin}
+        WHERE u."deactivatedAt" IS NULL
+          AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+      )
+      SELECT * FROM qualified
       ORDER BY ${orderBy}
       ${limitFilter}
     `);
