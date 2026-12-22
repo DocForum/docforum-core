@@ -512,12 +512,14 @@ export async function listMine(userId: string, patientProfileId?: string) {
  * #361): a referral the patient never books is this doctor's problem, and
  * they need the same deadline in front of them to re-refer in time.
  */
-export async function listCreated(userId: string) {
+// Issue #536: an optional status filter, applied DB-side. `undefined` keeps
+// the original unfiltered behaviour.
+export async function listCreated(userId: string, statuses?: ReferralStatus[]) {
   const referringDoctor = await doctorsService.getMyDoctorProfile(userId);
   // Issue #309: the rows carry `declineReason` and `declineReasonNote` as
   // model scalars, so the referring doctor sees why the patient declined
   // without a second query.
-  const referrals = await referralsRepo.listReferralsCreatedBy(referringDoctor.id);
+  const referrals = await referralsRepo.listReferralsCreatedBy(referringDoctor.id, statuses);
   return referrals.map((referral) => withExpiresAt(referral));
 }
 

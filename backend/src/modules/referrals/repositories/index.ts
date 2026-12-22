@@ -171,9 +171,12 @@ export function listReferralsForPatient(patientProfileId: string) {
   });
 }
 
-export function listReferralsCreatedBy(referringDoctorId: string) {
+export function listReferralsCreatedBy(referringDoctorId: string, statuses?: ReferralStatus[]) {
   return prisma.referral.findMany({
-    where: { referringDoctorId },
+    where: {
+      referringDoctorId,
+      ...(statuses ? { status: { in: statuses } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
   });
 }

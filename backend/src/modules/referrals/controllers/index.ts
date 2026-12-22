@@ -5,6 +5,7 @@ import {
   adminCancelSchema,
   adminQueueQuerySchema,
   adminReassignSchema,
+  createdReferralsQuerySchema,
   createReferralBatchSchema,
   createReferralSchema,
   declineReferralSchema,
@@ -78,7 +79,8 @@ export async function listMine(req: Request, res: Response) {
 
 export async function listCreated(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
-  const referrals = await referralsService.listCreated(req.user.id);
+  const { status } = createdReferralsQuerySchema.parse(req.query);
+  const referrals = await referralsService.listCreated(req.user.id, status);
   res.status(200).json(referrals);
 }
 
