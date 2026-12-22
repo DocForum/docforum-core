@@ -240,6 +240,12 @@ async function loadConsultationForReferringDoctor(db: Prisma.TransactionClient, 
   return consultation;
 }
 
+// Issue #365: specialty-only routing holds a per-specialty advisory lock
+// until commit, so a burst of concurrent referrals into one specialty runs
+// serially. The default 5s interactive-transaction timeout is too short for
+// a queue of waiting transactions; give it room to drain.
+const ROUTED_REFERRAL_TX_OPTIONS = { timeout: 20_000, maxWait: 10_000 };
+
 /**
  * Single referral creation (issues #5/#65/#66/#67 foundation). One
  * transaction per call — the loop walk, duplicate check and insert are
@@ -253,7 +259,7 @@ export async function createReferral(userId: string, input: CreateReferralInput)
     const consultation = await loadConsultationForReferringDoctor(tx, input.sourceConsultationId);
     const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, input, []);
     return referralsRepo.createReferral(tx, prepared);
-  });
+  }, ROUTED_REFERRAL_TX_OPTIONS);
 }
 
 /**
@@ -297,7 +303,7 @@ export async function createReferralBatch(
       });
     }
     return created;
-  });
+  }, ROUTED_REFERRAL_TX_OPTIONS);
 }
 
 /**
