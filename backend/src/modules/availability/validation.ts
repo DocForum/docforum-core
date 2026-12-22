@@ -116,6 +116,60 @@ export const generateSlotsSchema = z
     // to the default Zod strict mode which will catch missing required fields.
   });
 
+// --- Batch slot generation (issue #493) ------------------------------------
+
+/** Body for `POST /availability/doctors/:doctorProfileId/slots/generate-batch`:
+ * the single-day generation fields applied to an explicit list of dates
+ * (not a recurrence engine — PRD §8.3.6). */
+export const generateSlotsBatchSchema = z
+  .object({
+    dates: z
+      .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'each date must be YYYY-MM-DD'))
+      .min(1, 'at least one date is required')
+      .max(31, 'at most 31 dates per batch')
+      .superRefine((dates, ctx) => {
+        const seen = new Set<string>();
+        for (const date of dates) {
+          if (seen.has(date)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Duplicate date: ${date}.` });
+          }
+          seen.add(date);
+        }
+      }),
+    startHour: z.number().int().min(0, 'startHour must be at least 0').max(23, 'startHour must be at most 23'),
+    endHour: z.number().int().min(1, 'endHour must be at least 1').max(24, 'endHour must be at most 24'),
+    slotLengthMinutes: z
+      .number()
+      .int()
+      .min(
+        config.availability.slotMinDurationMinutes,
+        `slotLengthMinutes must be at least ${config.availability.slotMinDurationMinutes}`,
+      )
+      .max(
+        config.availability.slotMaxDurationMinutes,
+        `slotLengthMinutes cannot exceed ${config.availability.slotMaxDurationMinutes}`,
+      ),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.startHour >= data.endHour) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'startHour must be before endHour.',
+        path: ['startHour'],
+      });
+      return;
+    }
+    const windowMinutes = (data.endHour - data.startHour) * 60;
+    if (windowMinutes % data.slotLengthMinutes !== 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Window duration must be cleanly divisible by slotLengthMinutes.',
+        path: ['slotLengthMinutes'],
+      });
+    }
+  });
+
 export function validateSlotGenerationDate(date: string, timeZone: string, now = new Date()): void {
   assertValidTimeZone(timeZone);
 

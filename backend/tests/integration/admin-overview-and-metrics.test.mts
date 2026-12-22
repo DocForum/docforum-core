@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import EmbeddedPostgres from 'embedded-postgres';
-import { appointmentFactory, availabilitySlotFactory, doctorProfileFactory, userFactory } from '../factories/index.js';
+import {
+  appointmentFactory,
+  availabilitySlotFactory,
+  doctorProfileFactory,
+  referralFactory,
+  userFactory,
+} from '../factories/index.js';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5489;
@@ -196,6 +202,26 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
         oldestAgeSeconds: null,
         drillDownPath: '/doctors?verificationStatus=pending',
       });
+
+      const referralSection = res.body.sections.find((s: any) => s.key === 'referrals-pending-too-long');
+      expect(referralSection).toEqual({
+        key: 'referrals-pending-too-long',
+        label: 'Referrals pending too long',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/admin/referrals?status=pending',
+      });
+
+      const disputeSection = res.body.sections.find((s: any) => s.key === 'open-order-disputes');
+      expect(disputeSection).toEqual({
+        key: 'open-order-disputes',
+        label: 'Open order disputes',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/admin/disputes',
+      });
     });
 
     it('calculates queue count and oldest waiting item age correctly and leaks no PHI', async () => {
@@ -282,6 +308,99 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
       expect(responseString).not.toContain(secretDoctorName);
       expect(responseString).not.toContain(secretDoctorEmail);
       expect(responseString).not.toContain(u1.id);
+    });
+
+    it('counts stale pending referrals and open disputes by age and leaks no identifiers', async () => {
+      const overviewTime = new Date(FIXED_NOW.getTime() + 300_000);
+      vi.setSystemTime(overviewTime);
+
+      async function createReferral(status: 'pending' | 'accepted', updatedAt: Date) {
+        const slot = await prisma.availabilitySlot.create({
+          data: availabilitySlotFactory(testDoctorProfileId, {
+            startTime: new Date(updatedAt.getTime() + 60_000),
+            endTime: new Date(updatedAt.getTime() + 30 * 60_000),
+            status: 'booked',
+          }),
+        });
+        const appointment = await prisma.appointment.create({
+          data: appointmentFactory(testPatientProfileId, testDoctorProfileId, slot.id, { status: 'completed' }),
+        });
+        const consultation = await prisma.consultation.create({ data: { appointmentId: appointment.id } });
+        const referral = await prisma.referral.create({
+          data: referralFactory(testPatientProfileId, consultation.id, testDoctorProfileId, testDoctorProfileId, {
+            status,
+            createdAt: updatedAt,
+            updatedAt,
+          }),
+        });
+        return referral.id;
+      }
+
+      // Threshold is REFERRAL_PENDING_STALE_DAYS (default 5 days); age uses updatedAt.
+      const staleOldId = await createReferral('pending', new Date(overviewTime.getTime() - 8 * 86_400_000));
+      const staleNewerId = await createReferral('pending', new Date(overviewTime.getTime() - 6 * 86_400_000));
+      await createReferral('pending', new Date(overviewTime.getTime() - 4 * 86_400_000));
+      await createReferral('accepted', new Date(overviewTime.getTime() - 10 * 86_400_000));
+
+      async function createDispute(status: 'pending' | 'resolved', createdAt: Date) {
+        const order = await prisma.order.create({
+          data: { orderType: 'pharmacy', patientProfileId: testPatientProfileId },
+        });
+        const dispute = await prisma.orderDispute.create({
+          data: {
+            orderId: order.id,
+            patientProfileId: testPatientProfileId,
+            reason: `fixture dispute ${order.id}`,
+            status,
+            createdAt,
+            updatedAt: createdAt,
+          },
+        });
+        return { disputeId: dispute.id, orderId: order.id };
+      }
+
+      const pendingOld = await createDispute('pending', new Date(overviewTime.getTime() - 36 * 3_600_000));
+      await createDispute('pending', new Date(overviewTime.getTime() - 10 * 3_600_000));
+      await createDispute('resolved', new Date(overviewTime.getTime() - 72 * 3_600_000));
+
+      const res = await request(app)
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.generatedAt).toBe(overviewTime.toISOString());
+
+      const referralSection = res.body.sections.find((s: any) => s.key === 'referrals-pending-too-long');
+      expect(referralSection).toEqual({
+        key: 'referrals-pending-too-long',
+        label: 'Referrals pending too long',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 8 * 86_400,
+        drillDownPath: '/admin/referrals?status=pending',
+      });
+
+      const disputeSection = res.body.sections.find((s: any) => s.key === 'open-order-disputes');
+      expect(disputeSection).toEqual({
+        key: 'open-order-disputes',
+        label: 'Open order disputes',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 36 * 3_600,
+        drillDownPath: '/admin/disputes',
+      });
+
+      const responseString = JSON.stringify(res.body);
+      for (const value of [
+        staleOldId,
+        staleNewerId,
+        pendingOld.disputeId,
+        pendingOld.orderId,
+        testPatientProfileId,
+      ]) {
+        expect(responseString).not.toContain(value);
+      }
+      expect(responseString).not.toContain('fixture dispute');
     });
   });
 

@@ -64,6 +64,7 @@ export function bodyParserErrorMapping(err: unknown) {
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   const requestLogger: Logger =
     (req as Request & { log?: Logger }).log ?? rootLogger;
+  const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
 
   // The response already went out (e.g. the request deadline answered 503
   // while the handler was still running, issue #335): log it, write nothing.
@@ -82,7 +83,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       { bodyParserError: (err as { type?: string }).type ?? 'unreadable', status },
       'Request body rejected',
     );
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = localizedErrorMessage(locale, bodyError.code, bodyError.message);
     res.status(status).json({ code: bodyError.code, message });
     return;
@@ -94,7 +94,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     } else {
       requestLogger.warn({ err }, 'Request rejected');
     }
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = localizedErrorMessage(locale, err.code, err.message);
     res.status(err.status).json(
       err.details ? { code: err.code, message, details: err.details } : { code: err.code, message },
@@ -107,7 +106,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   // still tell a short password from a malformed date.
   if (err instanceof ZodError) {
     requestLogger.warn({ err }, 'Request validation failed');
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = err.issues.map((issue) => issue.message).join('; ');
     const customCodeOf = (issue: unknown) => (issue as { params?: { code?: string } }).params?.code;
     const fields = err.issues.map((issue) => ({
@@ -138,12 +136,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if (prismaMapping) {
     requestLogger.warn({ err }, prismaMapping.log);
     const status = ERROR_CATALOGUE[prismaMapping.code].status;
-    res.status(status).json({ code: prismaMapping.code, message: prismaMapping.message });
+    res.status(status).json({ code: prismaMapping.code, message: localizedErrorMessage(locale, prismaMapping.code, prismaMapping.message) });
     return;
   }
 
   // Log the full error (including stack) server-side only. The response
   // body is the safe envelope and never leaks internal details.
   requestLogger.error({ err }, 'Unhandled error');
-  res.status(ERROR_CATALOGUE.INTERNAL.status).json({ code: 'INTERNAL', message: 'Internal server error.' });
+  res.status(ERROR_CATALOGUE.INTERNAL.status).json({ code: 'INTERNAL', message: localizedErrorMessage(locale, 'INTERNAL', 'Internal server error.') });
 }
