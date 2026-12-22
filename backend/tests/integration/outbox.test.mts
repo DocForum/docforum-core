@@ -145,6 +145,24 @@ describe('transactional outbox', () => {
     }
   });
 
+  it('skips the patient notification for a dependent (null patientUserId)', async () => {
+    const event = await prisma.$transaction((tx) =>
+      events.publish(tx, 'referral.created', {
+        referralId: '00000000-0000-4000-8000-000000000201',
+        patientUserId: null,
+      }),
+    );
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      expect(await jobs.dispatchOutboxOnce(100)).toMatchObject({ claimed: 1, processed: 1, failed: 0 });
+      expect(await prisma.notification.count({ where: { sourceEventId: event.id } })).toBe(0);
+    } finally {
+      unregister();
+    }
+  });
+
   it('does not concurrently claim an event already being handled', async () => {
     const event = await publishBookingEvent('00000000-0000-4000-8000-000000000102');
     let enteredHandler!: () => void;

@@ -21,7 +21,7 @@
     "new:module": "node scripts/new-module.mjs",
     "docs:access-matrix": "tsx scripts/gen-access-matrix.ts",
     "docs:access-matrix:check": "tsx scripts/gen-access-matrix.ts --check",
-    "test:properties": "vitest run tests/unit/availability-slots.property.test.ts tests/unit/state-machines.property.test.ts tests/unit/stroops.property.test.ts",
+    "test:properties": "vitest run tests/unit/availability-slots.property.test.ts tests/unit/state-machines.property.test.ts tests/unit/stroops.property.test.ts tests/unit/referral-loop.property.test.ts",
     "audit:prod": "node scripts/audit-gate.mjs",
     "i18n:check": "node scripts/check-i18n-catalogues.mjs",
     "errors:catalogue": "tsx scripts/gen-error-catalogue.ts",

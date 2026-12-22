@@ -16,6 +16,7 @@ import { HttpError } from '../../../http-error';
 import type { Prisma, ReferralStatus, ReferralDeclineReason } from '@prisma/client';
 import * as referralsRepo from '../repositories';
 import * as notificationsService from '../../notifications/services';
+import { publish } from '../../../events';
 import * as appointmentsService from '../../appointments/services';
 import * as auditService from '../../audit/services';
 import * as doctorsService from '../../doctors/services';
@@ -246,7 +247,10 @@ export async function createReferral(userId: string, input: CreateReferralInput)
   return prisma.$transaction(async (tx) => {
     const consultation = await loadConsultationForReferringDoctor(tx, input.sourceConsultationId);
     const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, input, []);
-    return referralsRepo.createReferral(tx, prepared);
+    const referral = await referralsRepo.createReferral(tx, prepared);
+    const patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId);
+    await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
+    return referral;
   });
 }
 
@@ -279,12 +283,18 @@ export async function createReferralBatch(
       .map((target) => target.targetDoctorId)
       .filter((id): id is string => !!id);
     const created = [];
+    let patientUserId: string | null | undefined;
     for (const target of targets) {
       const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, target, accepted, [
         ...explicitlyTargeted,
         ...accepted.map((entry) => entry.targetDoctorId),
       ]);
-      created.push(await referralsRepo.createReferral(tx, prepared));
+      const referral = await referralsRepo.createReferral(tx, prepared);
+      if (patientUserId === undefined) {
+        patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId);
+      }
+      await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
+      created.push(referral);
       accepted.push({
         targetDoctorId: prepared.targetDoctorId,
         targetSpecialtyId: target.targetSpecialtyId ?? null,
