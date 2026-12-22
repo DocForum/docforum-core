@@ -1,0 +1,5 @@
+---
+file: ARCHITECTURE.md
+section: 4.1 User / Role model
+---
+**Facility opening hours (issue #520):** `FacilityProfile` gains two nullable columns: `opening_hours` (jsonb — a weekly schedule keyed by lowercase weekday `monday`..`sunday`, each an array of local `HH:MM` `{ open, close }` ranges; an empty or omitted day is closed, `close < open` crosses midnight, and `open === close` is rejected) and `time_zone` (IANA identifier). Both are edited only through `PATCH /facilities/me` (Zod-validated; hours may only be set when a valid zone is present) and audited as `facility.profile_updated`. The schedule is stored as one JSON document rather than a child table because the eligible list always reads and writes the weekly schedule as a whole, which keeps that query flat. `GET /facilities/eligible` returns both fields and its `openNow=true` filter evaluates hours in each facility's own zone with a DST-safe local wall-clock comparison; facilities with no hours are "unknown" — included by default, excluded by `openNow=true`. Holiday closures are out of scope.

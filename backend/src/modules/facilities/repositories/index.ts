@@ -8,6 +8,7 @@
 // never echoed back.
 import { prisma } from '../../../db/prisma-client';
 import { Prisma } from '@prisma/client';
+import type { OpeningHours } from '../opening-hours';
 import type { CapabilityType, FacilityType } from '@prisma/client';
 
 /** Any Prisma client: the shared one, or a transaction's. */
@@ -96,7 +97,14 @@ export function createPriceVersion(
 export function updateFacilityProfile(
   id: string,
   version: number,
-  data: { name?: string; address?: string; latitude?: number; longitude?: number },
+  data: {
+    name?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+    openingHours?: OpeningHours | null;
+    timeZone?: string | null;
+  },
   db: Db = prisma,
 ) {
   return db.facilityProfile
@@ -107,6 +115,15 @@ export function updateFacilityProfile(
         ...(data.address !== undefined ? { address: data.address } : {}),
         ...(data.latitude !== undefined ? { latitude: data.latitude } : {}),
         ...(data.longitude !== undefined ? { longitude: data.longitude } : {}),
+        ...(data.openingHours !== undefined
+          ? {
+              openingHours:
+                data.openingHours === null
+                  ? Prisma.DbNull
+                  : (data.openingHours as unknown as Prisma.InputJsonValue),
+            }
+          : {}),
+        ...(data.timeZone !== undefined ? { timeZone: data.timeZone } : {}),
         version: { increment: 1 },
       },
     })
@@ -144,6 +161,8 @@ export interface EligibleFacilityRow {
   type: FacilityType;
   address: string | null;
   distanceKm: number | null;
+  openingHours: unknown;
+  timeZone: string | null;
 }
 
 export interface EligibleFacilityFilters {
@@ -156,7 +175,9 @@ export interface EligibleFacilityFilters {
   /** Patient's query point — bind parameters only, never stored (issue #74). */
   near?: { lat: number; lng: number };
   radiusKm?: number;
-  limit: number;
+  /** Omitted only by the service's openNow path, which filters in memory
+   * before applying the caller's limit to avoid truncating open facilities. */
+  limit?: number;
 }
 
 /** Mean km per degree of latitude — slightly less than the equatorial
@@ -209,17 +230,19 @@ export function listEligibleFacilityProfiles(
     )
   )`;
 
+  const limitFilter = filters.limit === undefined ? Prisma.empty : Prisma.sql`LIMIT ${filters.limit}`;
+
   if (!filters.near) {
     return prisma.$queryRaw<EligibleFacilityRow[]>(Prisma.sql`
       SELECT
         fp."id", fp."name", fp."type"::text AS "type", fp."address",
-        NULL::float8 AS "distanceKm"
+        NULL::float8 AS "distanceKm", fp."openingHours", fp."timeZone"
       FROM "FacilityProfile" fp
       JOIN "User" u ON u."id" = fp."userId"
       WHERE u."deactivatedAt" IS NULL
         AND ${typeFilter} AND ${capabilityFilter}
       ORDER BY fp."name" ASC
-      LIMIT ${filters.limit}
+      ${limitFilter}
     `);
   }
 
@@ -265,7 +288,8 @@ export function listEligibleFacilityProfiles(
             + cos(radians(${lat}::float8)) * cos(radians(fp."latitude"))
               * power(sin(radians(fp."longitude" - ${lng}::float8) / 2), 2)
           )))
-        END AS "distanceKm"
+        END AS "distanceKm",
+        fp."openingHours", fp."timeZone"
       FROM "FacilityProfile" fp
       JOIN "User" u ON u."id" = fp."userId"
       WHERE u."deactivatedAt" IS NULL
@@ -275,7 +299,7 @@ export function listEligibleFacilityProfiles(
     SELECT * FROM scored
     ${radiusFilter}
     ORDER BY "distanceKm" ASC NULLS LAST, "name" ASC
-    LIMIT ${filters.limit}
+    ${limitFilter}
   `);
 }
 

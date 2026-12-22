@@ -1760,6 +1760,27 @@ export const ERROR_CATALOGUE = {
     meaning: 'No further updates are possible on a terminal record.',
     guidance: 'Re-read the record.',
   },
+  FULFILLMENT_NOT_FULFILLED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt can only be confirmed after the fulfillment record is fulfilled.',
+    meaning: 'The record is pending, in progress, partially fulfilled or rejected.',
+    guidance: 'Wait until every item under the record is dispensed before confirming receipt.',
+  },
+  FULFILLMENT_ALREADY_CONFIRMED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt for this fulfillment record has already been confirmed.',
+    meaning: 'Receipt confirmation is a one-shot transition.',
+    guidance: 'Re-read the record; no further confirmation is needed.',
+  },
+  FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'The receipt confirmation window has elapsed.',
+    meaning: 'The fulfilled record is older than ORDER_CONFIRMATION_WINDOW_HOURS.',
+    guidance: 'No patient confirmation is possible after the window; the expiry job auto-confirms it.',
+  },
   FULFILLMENT_REJECTED: {
     status: 409,
     module: 'pharmacy-orders',

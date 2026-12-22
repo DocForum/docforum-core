@@ -9,11 +9,15 @@
 //   - it carries only what's needed to attribute the transition — actor,
 //     entity, action, from/to state, request id — plus a small, flat,
 //     validated metadata map of ids/codes. Never PHI, never request bodies.
+import { randomUUID } from 'node:crypto';
 import type { Prisma, Role } from '@prisma/client';
 import { config } from '../../../config';
+import { prisma } from '../../../db/prisma-client';
 import { HttpError } from '../../../http-error';
 import { logger } from '../../../logger';
 import * as auditRepo from '../repositories';
+export { auditEventsCsvChunks, AUDIT_CSV_HEADER, AUDIT_CSV_PAGE_SIZE } from '../audit-csv';
+import type { AuditCsvFilters } from '../audit-csv';
 
 /** Who caused a transition. Controllers build it from the request with
  * `auditActor(req)` (src/middleware/request-id.ts). `userId`/`role` are null
@@ -44,6 +48,10 @@ export type AuditEntityType =
   | 'Order'
   // Issue #316: a facility attaching a proof file (`fulfillment_proof.attached`).
   | 'FulfillmentProof'
+  // Issue #515: patient/timeout receipt confirmation on a FulfillmentRecord.
+  | 'FulfillmentRecord'
+  // Issue #512: an admin exporting the audit trail as CSV (`audit.exported`).
+  | 'AuditEvent'
   | 'OrderDispute'
   | 'FeatureFlag'
   // Issue #277: an admin revoking a pending invite (`admin_invite.revoked`).
@@ -192,6 +200,31 @@ export async function listAuditEvents(filters: AuditEventFilters) {
   const items = rows.slice(0, filters.limit);
   const last = items[items.length - 1];
   return { items, nextCursor: rows.length > filters.limit && last ? encodeAuditCursor(last) : null };
+}
+
+/**
+ * Records that an admin exported the audit trail as CSV (issue #512). The
+ * export is itself an audit-relevant action; caller awaits this after the
+ * stream completes so the export does not include its own event.
+ */
+export async function recordAuditCsvExport(actor: AuditActor, filters: AuditCsvFilters): Promise<void> {
+  const metadata: AuditMetadata = {
+    rangeFrom: filters.from.toISOString(),
+    rangeTo: filters.to.toISOString(),
+  };
+  if (filters.entityType) metadata.entityType = filters.entityType;
+  if (filters.entityId) metadata.entityId = filters.entityId;
+  if (filters.actorUserId) metadata.actorUserId = filters.actorUserId;
+  await prisma.$transaction(async (tx) => {
+    await record(tx, actor, {
+      entityType: 'AuditEvent',
+      entityId: randomUUID(),
+      action: 'audit.exported',
+      fromState: null,
+      toState: null,
+      metadata,
+    });
+  });
 }
 
 // --- PHI read-access logging (Phase 8, issue #45) ---------------------------

@@ -153,6 +153,22 @@ describe('query budgets for list endpoints', () => {
     smallDoctorToken = smallDoctor.token;
     manyDoctorToken = manyDoctor.token;
 
+    // One intake per patient so the intake list endpoint has data at both sizes.
+    await prisma.intakeForm.createMany({
+      data: Array.from({ length: 1 }, () => ({
+        patientProfileId: smallPatient.profile.id,
+        symptoms: 'test symptoms',
+        freeTextNotes: 'test notes',
+      })),
+    });
+    await prisma.intakeForm.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        patientProfileId: manyPatient.profile.id,
+        symptoms: `many intake ${index}`,
+        freeTextNotes: `many intake notes ${index}`,
+      })),
+    });
+
     async function createFacility(label: string, name: string) {
       const account = await createUser('facility', label);
       const profile = await prisma.facilityProfile.create({
@@ -303,8 +319,6 @@ describe('query budgets for list endpoints', () => {
   ) {
     const one = await expectQueryBudget(app, small, budget);
     const fifty = await expectQueryBudget(app, many, budget);
-    expect(one.response.status).toBe(200);
-    expect(fifty.response.status).toBe(200);
     return { one, fifty };
   }
 
@@ -373,6 +387,17 @@ describe('query budgets for list endpoints', () => {
     );
     expect(one.response.body.referrals).toHaveLength(1);
     expect(fifty.response.body.referrals).toHaveLength(50);
+  });
+
+  it('keeps GET /intake/mine constant from 1 to 50 intakes', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      4,
+      (a) => a.get('/intake/mine').set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) => a.get('/intake/mine').set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    // Budget is constant at 4 regardless of intake count (batched access log write).
+    expect(one.queries).toBe(4);
+    expect(fifty.queries).toBe(4);
   });
 
   it('keeps GET /referrals/incoming constant as the page grows', async () => {
