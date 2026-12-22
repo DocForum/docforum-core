@@ -8,6 +8,7 @@ import { errorHandler } from './middleware/error-handler';
 import { requestDeadline } from './middleware/deadline';
 import { registerPatientExportSections } from './export-sections';
 import { requestId } from './middleware/request-id';
+import { requestLog } from './middleware/request-log';
 import { securityHeaders } from './middleware/security-headers';
 import * as moduleMounts from './mounts';
 import { registerRetentionHolds } from './retention-holds';
@@ -52,6 +53,9 @@ export function createApp() {
   // issue #46: the same middleware attaches a request-scoped child logger
   // (`req.log`) so every log line in a request can be greped by that id.
   app.use(requestId);
+  // Issue #454: one completion line per request, using the child logger
+  // requestId just attached. Health probes are skipped inside.
+  app.use(requestLog());
   // Phase 8, issue #332: before CORS and every route, so preflights, 401s
   // and error responses carry the headers too.
   app.use(securityHeaders(config.securityHeaders));
