@@ -63,7 +63,8 @@
   "overrides": {
     "@prisma/config": {
       "effect": "^3.22.1"
-    }
+    },
+    "mysql2": "^3.25.0"
   },
   "devDependencies": {
     "@stryker-mutator/core": "^9.2.0",

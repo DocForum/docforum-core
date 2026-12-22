@@ -238,4 +238,37 @@ describe('referral routing (specialty only)', () => {
     expect(res.body[1].targetDoctorId).toBe(doctorBoth.profileId);
     expect(res.body[0].targetDoctorId).not.toBe(res.body[1].targetDoctorId);
   });
+
+  // Issue #495: pausing new bookings also excludes a doctor from
+  // specialty-only routing, but an explicit (named-doctor) referral to them
+  // is unaffected.
+  it('never routes a specialty target onto a doctor who has paused new bookings, but an explicit referral to them still works', async () => {
+    const pausedSpecialtyId = await makeSpecialty(prisma, `Paused ${runId}`);
+    const active = await makeDoctor(app, prisma, emailedTokens, runId, { specialtyId: pausedSpecialtyId });
+    const paused = await makeDoctor(app, prisma, emailedTokens, runId, { specialtyId: pausedSpecialtyId });
+    await prisma.doctorProfile.update({
+      where: { id: paused.profileId },
+      data: { acceptingNewBookings: false },
+    });
+
+    const { consultationId } = await consultationRitual(app, patient, gp);
+    const routed = await createReferral(app, gp, {
+      sourceConsultationId: consultationId,
+      targetSpecialtyId: pausedSpecialtyId,
+      snapshotNotes: 'Routing should skip the paused doctor.',
+    });
+    expect(routed.status).toBe(201);
+    expect(routed.body.targetDoctorId).toBe(active.profileId);
+
+    // An explicit referral naming the paused doctor is unaffected.
+    const explicit = await consultationRitual(app, patient, gp);
+    const explicitReferral = await createReferral(app, gp, {
+      sourceConsultationId: explicit.consultationId,
+      targetDoctorId: paused.profileId,
+      targetSpecialtyId: pausedSpecialtyId,
+      snapshotNotes: 'Named explicitly, pausing does not apply.',
+    });
+    expect(explicitReferral.status).toBe(201);
+    expect(explicitReferral.body.targetDoctorId).toBe(paused.profileId);
+  });
 });
