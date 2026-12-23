@@ -10,16 +10,14 @@
 // removed from the app), the test fails until its baseline entry is deleted so
 // the gap can only shrink.
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import express, { type Express } from 'express';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import * as moduleMounts from '../../src/mounts.js';
 
-const THIS_DIR = dirname(fileURLToPath(import.meta.url));
-const OPENAPI_PATH = resolve(THIS_DIR, '..', '..', 'openapi.json');
-const BASELINE_PATH = resolve(THIS_DIR, 'openapi-route-baseline.json');
+const OPENAPI_PATH = resolve(__dirname, '..', '..', 'openapi.json');
+const BASELINE_PATH = resolve(__dirname, 'openapi-route-baseline.json');
 
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
 
