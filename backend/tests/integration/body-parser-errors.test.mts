@@ -55,7 +55,11 @@ describe('body-parser errors (issue #333)', () => {
       .send(`{"email":"a@b.c","password":"${SECRET}"`); // missing closing brace
 
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'The request body is not valid JSON.', code: 'INVALID_JSON' });
+    expect(res.body).toEqual({
+      message: 'The request body is not valid JSON.',
+      code: 'INVALID_JSON',
+      requestId: res.headers['x-request-id'],
+    });
     expect(JSON.stringify(res.body)).not.toContain(SECRET);
     expectWarnOnlyWithoutBody();
   });
@@ -121,5 +125,20 @@ describe('body-parser errors (issue #333)', () => {
       server.close();
     }
     expectWarnOnlyWithoutBody();
+  });
+
+  // Issue #551: whatever branch of the error handler answers, the error
+  // body's `requestId` is the same id as the `X-Request-Id` response header
+  // — a support agent can search the logs with either.
+  it('error body requestId matches the X-Request-Id response header', async () => {
+    const res = await request(app)
+      .post('/auth/login')
+      .set('Content-Type', 'application/json')
+      .set('X-Request-Id', 'client-supplied-id-001')
+      .send('{not valid json');
+
+    expect(res.status).toBe(400);
+    expect(res.headers['x-request-id']).toBe('client-supplied-id-001');
+    expect(res.body.requestId).toBe('client-supplied-id-001');
   });
 });

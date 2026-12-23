@@ -1,4 +1,5 @@
 import { rateLimit } from 'express-rate-limit';
+import type { Request } from 'express';
 import { config } from '../config';
 
 // Per-IP request limiter for authenticated API routes (CodeQL
@@ -11,5 +12,12 @@ export const apiRateLimit = rateLimit({
   limit: config.rateLimit.maxRequests,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  message: { message: 'Too many requests, please try again later.', code: 'RATE_LIMITED' },
+  // Issue #551: the 429 body carries `requestId` too, same as every other
+  // error body — a function so it reads the id the requestId middleware
+  // already attached to this request, rather than a fixed object.
+  message: (req: Request) => ({
+    message: 'Too many requests, please try again later.',
+    code: 'RATE_LIMITED',
+    requestId: req.requestId ?? null,
+  }),
 });
