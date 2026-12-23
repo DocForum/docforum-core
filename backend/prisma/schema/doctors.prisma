@@ -92,8 +92,8 @@ model Symptom {
   slug         String   @unique
   translations Json?
   isRetired    Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   specialties SymptomSpecialty[]
 
