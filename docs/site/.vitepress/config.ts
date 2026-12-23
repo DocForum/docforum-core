@@ -149,6 +149,7 @@ export default defineConfig({
           text: 'Operator runbooks',
           items: [
             { text: 'Escrow event alerts', link: '/runbooks/escrow-event-alerts' },
+            { text: 'Outbox dead letters', link: '/runbooks/outbox-dead-letters' },
           ],
         },
       ],
