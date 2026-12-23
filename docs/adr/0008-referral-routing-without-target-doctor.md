@@ -180,13 +180,17 @@ Rejected alternatives:
   creation response (`targetDoctorId`); the API returns the referral row
   with the resolved target, so no extra round trip is needed to learn who
   received it.
-- **Load-balancing is approximate under concurrency.** Two creations
-  resolving the same specialty at the same instant can both read the same
-  loads and pick the same doctor, and both succeed. There is no unique
-  constraint or advisory lock: the referral count is a soft signal, the
-  drift is one referral, and serialising referral creation on a specialty
-  is not worth the contention. If this ever becomes measurably unfair,
-  the place to fix it is this rule, not the schema.
+- **Concurrent routing is serialised per specialty (issue #365).** The
+  concurrency test in `tests/integration/referral-routing.test.mts` creates
+  nine simultaneous specialty-only referrals against three eligible doctors.
+  Without a guard every transaction read the same counts and picked the same
+  doctor. `resolveTargetDoctor` now takes a transaction-scoped advisory lock
+  (`pg_advisory_xact_lock(hashtextextended(specialtyId, 0))`, held via
+  `referralsRepo.lockRoutingForSpecialty`) before reading the eligible
+  candidates and their load counts, and releases it at commit/rollback. The
+  lock key is the specialty id, so different specialties do not block each
+  other, and the deterministic tie-break in `selectLeastLoaded` is unchanged.
+  The test asserts the resulting loads differ by at most one.
 - Routing reads `DoctorProfile` through the doctors module's service and
   `Referral` through this module's repository — no cross-module table
   access (ARCHITECTURE_ESSENTIALS.md hard rule 4).

@@ -82,6 +82,7 @@ This page is generated — edit the catalogue and run
 | `INVALID_EMAIL` | 400 | The supplied address is not a valid email. | Send a valid, normalised email address. |
 | `INVALID_MFA_TOKEN` | 401 | The short-lived mfaToken is missing, expired or not for this account. | Sign in again to obtain a fresh mfaToken. |
 | `INVALID_PASSWORD_RESET_TOKEN` | 400 | The reset token is unknown, already used or expired. | Request a new password-reset email. |
+| `INVALID_PHONE` | 400 | The supplied phone number could not be normalised to E.164. | Send a number in E.164 form, for example +2348000000000, or null to clear it. |
 | `INVALID_TOKEN` | 400 | A single-use token is unknown or malformed. | Request a new token through the flow that issued it. |
 | `INVALID_TOTP_CODE` | 401 | The TOTP or recovery code presented at login was wrong or expired. | Retry with the current code from the authenticator app, or a recovery code. |
 | `INVALID_TOTP_ENROLLMENT_CODE` | 400 | The code presented while confirming 2FA enrolment was wrong or expired. | Retry with a current code from the authenticator app. |
@@ -103,6 +104,7 @@ This page is generated — edit the catalogue and run
 | `TWO_FACTOR_ALREADY_ENABLED` | 409 | An enrolment was attempted while 2FA is already on, or it was enabled concurrently. | Disable 2FA first if re-enrolling; otherwise nothing to do. |
 | `TWO_FACTOR_NOT_ENABLED` | 409 | A 2FA-management action requires an enabled 2FA enrolment. | Enrol with POST /auth/2fa/setup first. |
 | `TWO_FACTOR_SETUP_REQUIRED` | 400 | A 2FA confirmation arrived without a pending setup. | Call POST /auth/2fa/setup, then confirm with a code. |
+| `UNSUPPORTED_LOCALE` | 400 | The requested preferred language is not in the supported list (en, fr). | Send one of the supported locale values; the list comes from the i18n module. |
 | `VERIFICATION_TOKEN_EXPIRED` | 400 | The verification token passed its TTL. | Request a new verification email. |
 
 ## Users and admin invites
@@ -124,6 +126,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `DEPENDENT_HAS_RECORDS` | 409 | A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent. | Keep the dependent profile; profiles with records cannot be deleted. |
 | `DEPENDENT_NOT_A_MINOR` | 400 | A guardianship was requested for someone at or over the age of majority. | Have the adult create their own account. |
 | `EXPORT_EXPIRED` | 410 | The export bundle passed its retention window and was deleted. | Request a new export. |
 | `EXPORT_NOT_FOUND` | 404 | No export job matches the identifier for this patient. | Request a new export. |
@@ -292,6 +295,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `PRESCRIPTION_DUPLICATE_DRUG` | 400 | The same drug appears more than once in one prescription, whatever its dosage. | List each drug once. A correction is a new prescription with supersedesPrescriptionId. |
 | `PRESCRIPTION_EMPTY` | 400 | Fulfillment was requested for a prescription with no items. | Issue the prescription with at least one item. |
 | `PRESCRIPTION_NOT_FOUND` | 404 | No prescription matches the identifier. | Check the prescription id. |
 
@@ -378,6 +382,7 @@ This page is generated — edit the catalogue and run
 | `NOT_FACILITY_OWNER` | 403 | The caller is not the owner of the facility whose prices are being changed. | Use the owning facility account. |
 | `PRICE_EFFECTIVE_FROM_CONFLICT` | 409 | Price versions are unique per item, asset and effective date. | Use a different effectiveFrom. |
 | `PRICE_ON_REQUEST` | 422 | The facility has not published a price for the catalog item. | Send a manual amount, or choose a facility that published a price. |
+| `SORT_PRICE_REQUIRES_CATALOG_ITEM` | 400 | Prices in different assets are not comparable, so sorting by price needs a priced catalog item. | Send catalogItemCode (and optionally asset) together with sort=price. |
 | `VERIFY_RATE_LIMITED` | 429 | The facility verification throttle is exhausted. | Wait before retrying. |
 
 ## Payments
@@ -436,12 +441,15 @@ This page is generated — edit the catalogue and run
 |---|---|---|---|
 | `INVALID_NOTIFICATION_PAYLOAD` | 400 | A notification payload does not match its template. | Fix the payload fields described in message. |
 | `NOTIFICATION_NOT_FOUND` | 404 | No notification matches the identifier for this caller. | Refresh the inbox. |
+| `SMS_PHONE_REQUIRED` | 400 | The caller has no phone number on the account. | Set a phone number with PATCH /auth/phone, then retry. |
 | `STREAM_LIMIT` | 429 | The per-user concurrent stream limit was reached. | Close an existing stream before opening another. |
 
 ## Medications
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `MEDICATION_DUPLICATE` | 409 | An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue. | Pick different variant fields, or update the existing row instead. |
+| `MEDICATION_NOT_FOUND` | 404 | No medication matches the identifier. | Check the medication id. |
 | `MEDICATION_QUERY_TOO_SHORT` | 400 | The medication autocomplete query is too short to be useful. | Send at least two characters. |
 | `UNKNOWN_MEDICATION` | 400 | A prescription item named medication ids not in the catalogue. | Pick ids from GET /medications, or use the unlisted-medication path. |
 
@@ -468,4 +476,5 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `LAB_TEST_DUPLICATE` | 409 | An admin tried to create a lab test whose code or name is already in the catalogue. | Pick a different code/name, or update the existing row instead. |
 | `LAB_TEST_NOT_FOUND` | 404 | No lab test matches the catalog code. | Pick a code from the lab test catalogue. |

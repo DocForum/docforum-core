@@ -33,6 +33,7 @@ export const SYSTEM_ACTOR: AuditActor = { userId: null, role: null, requestId: n
 export type AuditEntityType =
   | 'Appointment'
   | 'DoctorProfile'
+  | 'PatientProfile'
   | 'PaymentIntent'
   | 'Consultation'
   | 'Prescription'
@@ -60,6 +61,10 @@ export type AuditEntityType =
   | 'Specialty'
   // Issue #60: admin edits to the curated symptom -> specialty vocabulary.
   | 'Symptom'
+  // Issue #518: admin create/update/retire of the lab test catalog.
+  | 'LabTest'
+  // Issue #517: admin create/update/retire of the medication catalog.
+  | 'Medication'
   | 'User'
   | 'AdminInvite'
   | 'LoginAttempt'
