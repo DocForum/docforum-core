@@ -5,11 +5,28 @@
 //
 // The page is committed so the docs site and reviewers see it without a build
 // step; CI runs the check so it can never drift from the catalogue.
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { ERROR_CATALOGUE, ERROR_GROUPS, type ErrorModule } from '../src/error-catalogue';
 
 const OUT = resolve(process.cwd(), '..', 'docs', 'api', 'error-catalogue.md');
+const MESSAGES_DIR = resolve(process.cwd(), 'src', 'i18n', 'messages');
+
+interface LocaleCatalogue {
+  locale: string;
+  messages: Record<string, string>;
+}
+
+function loadNonEnglishLocales(): LocaleCatalogue[] {
+  return readdirSync(MESSAGES_DIR)
+    .filter((file) => file.endsWith('.json') && file !== 'en.json')
+    .sort((a, b) => a.localeCompare(b))
+    .map((file) => {
+      const locale = basename(file, '.json');
+      const raw = readFileSync(join(MESSAGES_DIR, file), 'utf8');
+      return { locale, messages: JSON.parse(raw) as Record<string, string> };
+    });
+}
 
 const TITLES: Record<ErrorModule, string> = {
   shared: 'Shared: envelope, auth middleware, request parsing',
@@ -70,16 +87,45 @@ export function renderErrorCatalogue(): string {
     '',
   ];
 
+  const locales = loadNonEnglishLocales();
+
   for (const module of ERROR_GROUPS) {
     const entries = Object.entries(ERROR_CATALOGUE)
       .filter(([, definition]) => definition.module === module)
       .sort(([a], [b]) => a.localeCompare(b));
     if (entries.length === 0) continue;
 
-    lines.push(`## ${TITLES[module]}`, '', '| Code | HTTP | Meaning | Client guidance |', '|---|---|---|---|');
+    const summary =
+      locales.length > 0
+        ? locales
+            .map(({ locale, messages }) => {
+              const count = entries.filter(([code]) =>
+                Object.prototype.hasOwnProperty.call(messages, `errors.${code}`),
+              ).length;
+              return `\`${locale}\` ${count}/${entries.length}`;
+            })
+            .join(', ')
+        : '';
+
+    const localeHeaders = locales.map(({ locale }) => ` \`${locale}\` |`).join('');
+    const localeSeps = locales.map(() => '---|').join('');
+
+    lines.push(`## ${TITLES[module]}`, '');
+    if (summary) {
+      lines.push(`Translation coverage: ${summary}`, '');
+    }
+    lines.push(
+      `| Code | HTTP | Meaning | Client guidance |${localeHeaders}`,
+      `|---|---|---|---|${localeSeps}`,
+    );
     for (const [code, definition] of entries) {
+      const localeCells = locales
+        .map(({ messages }) =>
+          Object.prototype.hasOwnProperty.call(messages, `errors.${code}`) ? ' ✓ |' : ' — |',
+        )
+        .join('');
       lines.push(
-        `| \`${code}\` | ${definition.status} | ${cell(definition.meaning)} | ${cell(definition.guidance)} |`,
+        `| \`${code}\` | ${definition.status} | ${cell(definition.meaning)} | ${cell(definition.guidance)} |${localeCells}`,
       );
     }
     lines.push('');

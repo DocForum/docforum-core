@@ -204,11 +204,11 @@ export function markAllMyNotificationsRead(userId: string) {
   return notificationsRepo.markAllNotificationsRead(userId);
 }
 
-function encodeCursor(notification: { createdAt: Date; id: string }): string {
+export function encodeCursor(notification: { createdAt: Date; id: string }): string {
   return Buffer.from(`${notification.createdAt.toISOString()}|${notification.id}`).toString('base64url');
 }
 
-function decodeCursor(value: string): { createdAt: Date; id: string } {
+export function decodeCursor(value: string): { createdAt: Date; id: string } {
   try {
     const decoded = Buffer.from(value, 'base64url').toString('utf8');
     const separator = decoded.indexOf('|');

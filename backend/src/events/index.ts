@@ -26,9 +26,7 @@ export const eventPayloadSchemas = {
 	'order.fulfilled': orderPayload,
 	'order.rejected': orderPayload,
 	'order.expired': orderPayload,
-	// Issue #445: a lab result was attached. Ids only — the handler resolves
-	// the recipients and the result's abnormality from the database.
-	'lab.result.attached': z.object({ labResultId: uuid, labOrderId: uuid }).strict(),
+	'order.expiry_reminder': orderPayload,
 } as const;
 
 export type DomainEventType = keyof typeof eventPayloadSchemas;
