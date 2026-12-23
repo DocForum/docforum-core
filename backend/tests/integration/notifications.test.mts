@@ -3,9 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import EmbeddedPostgres from 'embedded-postgres';
+
+// Read by src/config/sections/notificationRetention.ts at import time: small
+// values make the window, the batch size and the per-run cap observable.
+process.env.NOTIFICATION_RETENTION_DAYS = '30';
+process.env.NOTIFICATION_PRUNE_BATCH_SIZE = '2';
+process.env.NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN = '3';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5468;
@@ -234,5 +240,88 @@ describe('notification inbox', () => {
     } finally {
       unregister();
     }
+  });
+
+  describe('read-notification prune (issue #449)', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const daysAgo = (days: number) => new Date(now.getTime() - days * DAY_MS);
+    let job: typeof import('../../src/jobs/notification-prune.js');
+
+    beforeAll(async () => {
+      job = await import('../../src/jobs/notification-prune.js');
+    });
+
+    beforeEach(async () => {
+      await prisma.notification.deleteMany({});
+    });
+
+    async function seed(input: { readAt: Date | null; createdAt: Date; deliveries?: number }) {
+      const { id } = await prisma.notification.create({
+        data: {
+          userId: owner.id,
+          type: 'booking_confirmed',
+          payload: { appointmentId: '00000000-0000-4000-8000-000000000001' },
+          readAt: input.readAt,
+          createdAt: input.createdAt,
+          deliveries: {
+            create: Array.from({ length: input.deliveries ?? 0 }, () => ({
+              channel: 'email' as const,
+              destination: 'prune@example.com',
+              status: 'delivered' as const,
+            })),
+          },
+        },
+      });
+      return id;
+    }
+
+    const seedOldRead = (count: number) =>
+      Promise.all(Array.from({ length: count }, () => seed({ readAt: daysAgo(31), createdAt: daysAgo(40) })));
+
+    it('deletes old read rows with their deliveries and keeps recent and unread ones', async () => {
+      const oldRead = await seed({ readAt: daysAgo(31), createdAt: daysAgo(40), deliveries: 2 });
+      // The window runs from readAt, not createdAt.
+      const oldButReadRecently = await seed({ readAt: daysAgo(29), createdAt: daysAgo(400), deliveries: 1 });
+      const recentRead = await seed({ readAt: daysAgo(1), createdAt: daysAgo(2) });
+      const ancientUnread = await seed({ readAt: null, createdAt: daysAgo(4000), deliveries: 1 });
+      const recentUnread = await seed({ readAt: null, createdAt: daysAgo(1) });
+
+      expect(await job.runNotificationPrune(now)).toBe(1);
+
+      const left = await prisma.notification.findMany({ select: { id: true } });
+      expect(left.map(({ id }) => id).sort()).toEqual(
+        [oldButReadRecently, recentRead, ancientUnread, recentUnread].sort(),
+      );
+      expect(await prisma.notificationDelivery.count({ where: { notificationId: oldRead } })).toBe(0);
+      const keptDeliveries = await prisma.notificationDelivery.findMany({ select: { notificationId: true } });
+      expect(keptDeliveries.map(({ notificationId }) => notificationId).sort()).toEqual(
+        [oldButReadRecently, ancientUnread].sort(),
+      );
+    });
+
+    it('deletes one batch per statement and stops at the per-run cap', async () => {
+      await seedOldRead(9);
+
+      expect(await notifications.pruneReadNotifications({ now })).toBe(2);
+      expect(await prisma.notification.count()).toBe(7);
+      // Three batches of two, then the leftover waits for the next tick.
+      expect(await job.runNotificationPrune(now)).toBe(6);
+      expect(await prisma.notification.count()).toBe(1);
+      expect(await job.runNotificationPrune(now)).toBe(1);
+      expect(await job.runNotificationPrune(now)).toBe(0);
+    });
+
+    it('is harmless when two processes run it at once', async () => {
+      await seedOldRead(4);
+      const unread = await seed({ readAt: null, createdAt: daysAgo(4000) });
+
+      const counts = await Promise.all([job.runNotificationPrune(now), job.runNotificationPrune(now)]);
+
+      // Every row is counted once: the loser of a race deletes 0 rows.
+      expect(counts[0]! + counts[1]!).toBe(4 - (await prisma.notification.count({ where: { readAt: { not: null } } })));
+      await job.runNotificationPrune(now);
+      expect(await prisma.notification.findMany({ select: { id: true } })).toEqual([{ id: unread }]);
+    });
   });
 });

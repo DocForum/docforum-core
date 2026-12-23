@@ -1,0 +1,40 @@
+# Builds and typechecks `packages/api-client` on pull requests so a change to
+# the client sources or `backend/openapi.json` fails on the PR instead of at
+# the next `api-client-v*` release tag (issue #458). The check name is
+# distinct from the backend CI job so it can be marked required later.
+#
+# Path filters include this workflow file: a PR that only edits the job
+# still has to run it.
+name: Build API client
+
+on:
+  pull_request:
+    paths:
+      - 'packages/api-client/**'
+      - 'backend/openapi.json'
+      - '.github/workflows/build-api-client.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: API client (build + typecheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/api-client
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: packages/api-client/package-lock.json
+
+      # Issue #456 committed `package-lock.json` for the release workflow, so
+      # this job installs from that lockfile with `npm ci`.
+      - run: npm ci
+
+      - run: npm run build

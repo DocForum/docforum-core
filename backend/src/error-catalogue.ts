@@ -7,8 +7,9 @@
 // prevents.
 //
 // `message` is the default human-readable text for the code. Call sites may
-// pass a more specific message, and (when a translation exists) the localized
-// text for the code wins; `message` is kept in the envelope for backwards
+// pass a more specific message, which English responses keep; for another
+// locale with a translation, the localized text for the code wins (see
+// `localizedErrorMessage`). `message` is kept in the envelope for backwards
 // compatibility, so clients must branch on `code`, never on `message`.
 //
 // The generated catalogue page is `docs/api/error-catalogue.md`
@@ -690,6 +691,13 @@ export const ERROR_CATALOGUE = {
     message: 'Your guardianship of this patient has ended, so you can no longer act for them.',
     meaning: 'The guardianship was revoked or the dependent reached the age of majority.',
     guidance: 'Stop acting for this patient; an adult must use their own account.',
+  },
+  DEPENDENT_HAS_RECORDS: {
+    status: 409,
+    module: 'patients',
+    message: 'This dependent cannot be removed because records already exist for them.',
+    meaning: 'A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent.',
+    guidance: 'Keep the dependent profile; profiles with records cannot be deleted.',
   },
   EXPORT_NOT_FOUND: {
     status: 404,
@@ -1590,6 +1598,13 @@ export const ERROR_CATALOGUE = {
     message: 'This prescription has no items to fulfill.',
     meaning: 'Fulfillment was requested for a prescription with no items.',
     guidance: 'Issue the prescription with at least one item.',
+  },
+  PRESCRIPTION_DUPLICATE_DRUG: {
+    status: 400,
+    module: 'prescriptions',
+    message: 'Duplicate drug in prescription.',
+    meaning: 'The same drug appears more than once in one prescription, whatever its dosage.',
+    guidance: 'List each drug once. A correction is a new prescription with supersedesPrescriptionId.',
   },
 
   // ---------------------------------------------------------------------------
@@ -2510,6 +2525,27 @@ export const ERROR_CATALOGUE = {
     message: 'Lab test not found.',
     meaning: 'No lab test matches the catalog code.',
     guidance: 'Pick a code from the lab test catalogue.',
+  },
+  LAB_TEST_DUPLICATE: {
+    status: 409,
+    module: 'lab-tests',
+    message: 'Lab test with this code or name already exists.',
+    meaning: 'An admin tried to create a lab test whose code or name is already in the catalogue.',
+    guidance: 'Pick a different code/name, or update the existing row instead.',
+  },
+  MEDICATION_NOT_FOUND: {
+    status: 404,
+    module: 'medications',
+    message: 'Medication not found.',
+    meaning: 'No medication matches the identifier.',
+    guidance: 'Check the medication id.',
+  },
+  MEDICATION_DUPLICATE: {
+    status: 409,
+    module: 'medications',
+    message: 'Medication with this generic name, strength, form and route already exists.',
+    meaning: 'An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue.',
+    guidance: 'Pick different variant fields, or update the existing row instead.',
   },
 } as const satisfies Record<string, ErrorDefinition>;
 
