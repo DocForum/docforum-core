@@ -3,8 +3,9 @@ version: 2
 updates:
   # Issue #541. One entry per npm root so each gets its own grouped PR
   # instead of one giant cross-package bump. Minor/patch are grouped per
-  # directory to keep the PR count manageable; majors stay ungrouped so a
-  # breaking bump is reviewed on its own.
+  # directory to keep the PR count manageable. Major npm versions are ignored:
+  # each opened its own PR, and they need a planned upgrade. These ignores
+  # apply to version updates, not to Dependabot security updates.
   - package-ecosystem: npm
     directory: /backend
     schedule:
@@ -12,6 +13,9 @@ updates:
     groups:
       backend-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /backend/tools/lint
@@ -21,11 +25,11 @@ updates:
       lint-minor-patch:
         update-types: [minor, patch]
     ignore:
-      # Pinned to the TypeScript 6 compatibility API on purpose — see
-      # eslint.config.mjs's header comment. A major bump here needs a
-      # matching, deliberate change to that shim, not an automated PR.
-      - dependency-name: typescript
-        update-types: [version-update:semver-major]
+      # This also covers `typescript`, which is pinned to the TypeScript 6
+      # compatibility API on purpose — see eslint.config.mjs's header comment.
+      # A major bump there needs a matching, deliberate change to that shim.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /docs/site
@@ -34,6 +38,9 @@ updates:
     groups:
       docs-site-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /packages/api-client
@@ -42,6 +49,9 @@ updates:
     groups:
       api-client-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions are SHA-pinned throughout .github/workflows/ (see
   # CONTRIBUTING.md / the pinned `uses:` lines). Dependabot's default
@@ -52,6 +62,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # One PR for every action, majors included.
     groups:
-      actions-minor-patch:
-        update-types: [minor, patch]
+      github-actions:
+        patterns: ["*"]
