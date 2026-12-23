@@ -108,7 +108,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       'Request body rejected',
     );
     const message = localizedErrorMessage(locale, bodyError.code, bodyError.message);
-    sendLocalizedError(res, locale, bodyError.code, status, { code: bodyError.code, message });
+    sendLocalizedError(res, locale, bodyError.code, status, { code: bodyError.code, message, requestId });
     return;
   }
 
@@ -124,7 +124,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       locale,
       err.code,
       err.status,
-      err.details ? { code: err.code, message, details: err.details } : { code: err.code, message },
+      err.details ? { code: err.code, message, details: err.details, requestId } : { code: err.code, message, requestId },
     );
     return;
   }
@@ -168,6 +168,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     sendLocalizedError(res, locale, prismaMapping.code, status, {
       code: prismaMapping.code,
       message: localizedErrorMessage(locale, prismaMapping.code, prismaMapping.message),
+      requestId,
     });
     return;
   }
@@ -178,5 +179,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   sendLocalizedError(res, locale, 'INTERNAL', ERROR_CATALOGUE.INTERNAL.status, {
     code: 'INTERNAL',
     message: localizedErrorMessage(locale, 'INTERNAL', 'Internal server error.'),
+    requestId,
   });
 }

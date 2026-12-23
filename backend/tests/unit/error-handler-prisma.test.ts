@@ -8,10 +8,11 @@ import { errorHandler, PRISMA_CLIENT_ERRORS } from '../../src/middleware/error-h
 import { ERROR_CATALOGUE, type ErrorCode } from '../../src/error-catalogue';
 import { HttpError } from '../../src/http-error';
 import fr from '../../src/i18n/messages/fr.json';
+import { ZodError } from 'zod';
 
 function run(err: unknown, headers: Record<string, string> = {}) {
   const log = { warn: vi.fn(), error: vi.fn() };
-  const req = { headers, log } as unknown as Request;
+  const req = { headers, log, requestId: REQUEST_ID } as unknown as Request;
   const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn() };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
@@ -154,7 +155,7 @@ describe('errorHandler requestId (issue #551)', () => {
   it('is null when the request has no requestId (defensive — request-id middleware always sets one)', () => {
     const log = { warn: vi.fn(), error: vi.fn() };
     const req = { headers: {}, log } as unknown as Request;
-    const res = { status: vi.fn(), json: vi.fn() };
+    const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn() };
     res.status.mockReturnValue(res);
     errorHandler(new Error('boom'), req, res as unknown as Response, vi.fn());
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ requestId: null }));
