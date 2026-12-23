@@ -1,5 +1,6 @@
 {
   "errors.EMAIL_NOT_VERIFIED": "Verify your email address before continuing.",
+  "errors.UNSUPPORTED_LOCALE": "That language is not supported. Supported languages are English and French.",
   "errors.DUPLICATE_RECORD": "A record with this value already exists.",
   "errors.INVALID_REFERENCE": "The request refers to a record that does not exist or is still in use.",
   "errors.NOT_FOUND": "Record not found.",
@@ -50,6 +51,7 @@
   "errors.INVALID_TOKEN": "Invalid token.",
   "errors.TOKEN_ALREADY_USED": "This token has already been used.",
   "errors.TOKEN_EXPIRED": "This token has expired.",
+  "errors.INVALID_PHONE": "Phone number must be a valid E.164 number.",
   "errors.INVALID_VERIFICATION_TOKEN": "Invalid email verification token.",
   "errors.VERIFICATION_TOKEN_EXPIRED": "This verification link has expired. Request a new one.",
   "errors.EMAIL_ALREADY_VERIFIED": "This email address is already verified.",

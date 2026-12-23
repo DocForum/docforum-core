@@ -39,6 +39,7 @@ export const REDACT_PATHS = [
   'medications', '*.medications',
   'dateOfBirth', '*.dateOfBirth',
   'ssn', '*.ssn',
+  'phone', '*.phone',
 ];
 
 const MAX_SERIALISER_DEPTH = 8;

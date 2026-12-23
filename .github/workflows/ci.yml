@@ -73,6 +73,12 @@ jobs:
       - name: Check .env.example documents every env var (issue #344)
         run: npm run check:env
 
+      # Issue #538: docs/configuration.md is generated from .env.example and
+      # the config sections; fails a PR that changes either without
+      # regenerating it.
+      - name: Config reference is up to date
+        run: npm run docs:config-reference:check
+
       - name: Regenerate OpenAPI contract
         run: npm run openapi:generate
 

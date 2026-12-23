@@ -20,6 +20,7 @@ flowchart LR
     flags["flags"]
     intake["intake"]
     lab-orders["lab-orders"]
+    lab-tests["lab-tests"]
     medications["medications"]
     notifications["notifications"]
     orders["orders"]
@@ -53,6 +54,8 @@ flowchart LR
     lab-orders --> patients
     lab-orders --> payments
     lab-orders ==> pharmacy-orders
+    lab-tests --> audit
+    medications --> audit
     orders --> appointments
     orders --> audit
     orders --> consultations
@@ -63,6 +66,7 @@ flowchart LR
     orders --> patients
     orders --> payments
     orders --> pharmacy-orders
+    patients --> audit
     patients --> auth
     payments --> audit
     payments --> flags

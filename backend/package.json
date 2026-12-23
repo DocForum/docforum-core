@@ -23,6 +23,8 @@
     "docs:access-matrix:check": "tsx scripts/gen-access-matrix.ts --check",
     "docs:module-graph": "node scripts/check-module-boundaries.mjs --graph",
     "docs:module-graph:check": "node scripts/check-module-boundaries.mjs --graph --check",
+    "docs:config-reference": "node scripts/gen-config-reference.mjs",
+    "docs:config-reference:check": "node scripts/gen-config-reference.mjs --check",
     "test:properties": "vitest run tests/unit/availability-slots.property.test.ts tests/unit/state-machines.property.test.ts tests/unit/stroops.property.test.ts",
     "audit:prod": "node scripts/audit-gate.mjs",
     "i18n:check": "node scripts/check-i18n-catalogues.mjs",

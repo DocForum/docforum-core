@@ -2,13 +2,24 @@ import { IntlMessageFormat } from 'intl-messageformat';
 import en from './messages/en.json';
 import fr from './messages/fr.json';
 
-export type Locale = 'en' | 'fr';
+/** The one list of supported languages (Phase 9, issue #468). Validation for
+ * `User.locale` reads this list rather than repeating it, so it cannot drift
+ * from the catalogues below. Adding a language means adding its catalogue
+ * here and a `<locale>.json` next to `en.json`/`fr.json`. */
+export const SUPPORTED_LOCALES = ['en', 'fr'] as const;
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
 const catalogs: Record<Locale, Record<string, string>> = { en, fr };
+
+/** True when `value` is one of {@link SUPPORTED_LOCALES} exactly (an API
+ * value is a full tag, not an Accept-Language header). */
+export function isSupportedLocale(value: string): value is Locale {
+  return (SUPPORTED_LOCALES as readonly string[]).includes(value);
+}
 
 function asSupportedLocale(value: string | undefined): Locale | null {
   if (!value) return null;
   const language = value.trim().toLowerCase().split(/[-_]/, 1)[0];
-  return language === 'en' || language === 'fr' ? language : null;
+  return isSupportedLocale(language) ? language : null;
 }
 
 /** Resolve a stored preference first, then the best supported Accept-Language
