@@ -56,6 +56,13 @@ Every route also passes the application middleware, in order:
 | `GET /admin/feature-flags` | `admin` | `authenticate` | — | — | — |
 | `PATCH /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
 | `DELETE /admin/feature-flags/:key` | `admin` | `authenticate` | — | — | — |
+| `GET /admin/lab-tests` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `POST /admin/lab-tests` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /admin/lab-tests/:id` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `POST /admin/lab-tests/:id/retire` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `POST /admin/medications` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /admin/medications/:id` | `admin` | `authenticate` | — | — | `(anonymous)` |
+| `POST /admin/medications/:id/retire` | `admin` | `authenticate` | — | — | `(anonymous)` |
 | `GET /admin/metrics` | `admin` | `authenticate` | — | — | — |
 | `GET /admin/orders/disputes` | `admin` | `authenticate` | — | — | — |
 | `POST /admin/orders/disputes/:id/resolve` | `admin` | `authenticate` | — | — | — |
@@ -239,7 +246,7 @@ Every route also passes the application middleware, in order:
 
 | Method & path | Roles | Auth | Verified email | Idempotency | Other guards |
 |---|---|---|---|---|---|
-| `GET /lab-tests` | _none_ | `authenticate` | — | — | — |
+| `GET /lab-tests` | _none_ | `authenticate` | — | — | `(anonymous)` |
 
 ## `/me`
 

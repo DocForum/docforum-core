@@ -73,7 +73,7 @@ model FacilityProfile {
 /// a `gin_trgm_ops` index); search is measured in
 /// `backend/tests/integration/medications.test.mts`.
 model Medication {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   /// Generic (non-proprietary) name, e.g. "Amoxicillin".
   genericName  String
   /// Free-text strength as dispensed, e.g. "500 mg".
@@ -85,9 +85,14 @@ model Medication {
   /// Optional external identifier: RxNorm CUIs are not openly licensed, so
   /// the importer records whatever open code its source dataset provides
   /// (for the bundled openFDA NDC import that is the NDC product code).
-  externalCode String?  @unique
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  externalCode String?   @unique
+  /// Issue #517: admin retirement. A retired medication disappears from
+  /// `GET /medications` search but stays linked from any `PrescriptionItem`
+  /// that already referenced it — those rows keep their own `drugName`
+  /// snapshot and are never rewritten.
+  retiredAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   prescriptionItems PrescriptionItem[]
 
