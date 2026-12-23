@@ -62,7 +62,6 @@ flowchart LR
     orders --> doctors
     orders --> facilities
     orders --> medications
-    orders --> notifications
     orders --> patients
     orders --> payments
     orders --> pharmacy-orders
