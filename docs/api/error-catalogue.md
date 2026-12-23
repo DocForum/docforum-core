@@ -522,3 +522,12 @@ Translation coverage: `fr` 0/2
 |---|---|---|---|---|
 | `LAB_TEST_DUPLICATE` | 409 | An admin tried to create a lab test whose code or name is already in the catalogue. | Pick a different code/name, or update the existing row instead. | — |
 | `LAB_TEST_NOT_FOUND` | 404 | No lab test matches the catalog code. | Pick a code from the lab test catalogue. | — |
+
+## Events and outbox
+
+Translation coverage: `fr` 0/2
+
+| Code | HTTP | Meaning | Client guidance | `fr` |
+|---|---|---|---|---|
+| `OUTBOX_EVENT_NOT_DEAD` | 409 | The event is not in the dead state (it was already requeued or is still pending). | Re-read the dead-letter list; no action is needed for a row that is no longer dead. | — |
+| `OUTBOX_EVENT_NOT_FOUND` | 404 | No outbox event matches the identifier. | Check the event id against GET /admin/outbox/dead-letters. | — |
