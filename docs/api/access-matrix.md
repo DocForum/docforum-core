@@ -128,12 +128,15 @@ Every route also passes the application middleware, in order:
 | `POST /auth/verify-email/resend` | _none_ | `authenticate` | — | — | — |
 | `POST /auth/change-email/request` | _none_ | `authenticate` | — | — | — |
 | `POST /auth/change-email/confirm` | _none_ | — | — | — | — |
+| `GET /auth/phone` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /auth/phone` | _none_ | `authenticate` | — | — | `(anonymous)`, `requireIfMatch` |
 | `POST /auth/login-attempts/clear` | `admin` | `authenticate` | — | — | — |
 | `POST /auth/refresh` | _none_ | — | — | — | `requireAllowedOrigin` |
 | `POST /auth/logout` | _none_ | — | — | — | `requireAllowedOrigin` |
 | `POST /auth/password-reset/request` | _none_ | — | — | — | — |
 | `POST /auth/password-reset/confirm` | _none_ | — | — | — | — |
 | `POST /auth/password` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /auth/me/locale` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `GET /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions/:id` | _none_ | `authenticate` | — | — | — |
@@ -165,6 +168,7 @@ Every route also passes the application middleware, in order:
 | `GET /consultations/mine` | `patient` | `authenticate` | — | — | — |
 | `GET /consultations/doctor` | `doctor` | `authenticate` | yes | — | — |
 | `POST /consultations` | `doctor` | `authenticate` | yes | — | — |
+| `GET /consultations/attachments/quota` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `GET /consultations/:consultationId` | _none_ | `authenticate` | — | — | — |
 | `GET /consultations/messages/attachments/:attachmentId/download-url` | _none_ | `authenticate` | — | — | — |
 | `GET /consultations/messages/attachments/:attachmentId/file` | _none_ | — | — | — | — |
@@ -269,6 +273,8 @@ Every route also passes the application middleware, in order:
 | `GET /notifications` | _none_ | `authenticate` | — | — | — |
 | `GET /notifications/unread-count` | _none_ | `authenticate` | — | — | — |
 | `POST /notifications/read-all` | _none_ | `authenticate` | — | — | — |
+| `POST /notifications/sms/opt-in` | _none_ | `authenticate` | — | — | — |
+| `POST /notifications/sms/opt-out` | _none_ | `authenticate` | — | — | — |
 | `POST /notifications/:id/read` | _none_ | `authenticate` | — | — | — |
 | `GET /notifications/stream` | _none_ | `authenticate`, `authenticate` | — | — | — |
 
@@ -299,6 +305,8 @@ Every route also passes the application middleware, in order:
 | `DELETE /patients/me` | `patient` | `authenticate` | — | — | — |
 | `POST /patients/me/dependents` | `patient` | `authenticate` | yes | — | — |
 | `GET /patients/me/dependents` | `patient` | `authenticate` | — | — | — |
+| `PATCH /patients/me/dependents/:patientProfileId` | `patient` | `authenticate` | — | — | `(anonymous)`, `requireIfMatch` |
+| `DELETE /patients/me/dependents/:patientProfileId` | `patient` | `authenticate` | — | — | `(anonymous)` |
 
 ## `/payments`
 

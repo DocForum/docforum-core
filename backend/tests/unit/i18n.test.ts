@@ -51,6 +51,16 @@ describe('i18n formatMessage', () => {
     const result = formatMessage('en', 'notifications.emailVerification.body', { count: 5, minutes: 5, link: 'test-link' });
     expect(result).not.toBe('notifications.emailVerification.body');
   });
+
+  it('formats localised email-change copy', () => {
+    const confirm = formatMessage('fr', 'notifications.emailChange.confirm.body', { link: 'https://example.test/confirm?token=abc' });
+    expect(confirm).toContain('https://example.test/confirm?token=abc');
+    expect(confirm).not.toBe('notifications.emailChange.confirm.body');
+
+    const alert = formatMessage('fr', 'notifications.emailChange.alert.body', { newEmail: 'new@example.com' });
+    expect(alert).toContain('new@example.com');
+    expect(alert).not.toBe('notifications.emailChange.alert.body');
+  });
 });
 
 describe('i18n localizedErrorMessage', () => {

@@ -135,6 +135,151 @@ describe('notification inbox', () => {
     expect(after.body.count).toBe(0);
   });
 
+  it('filters the inbox and unread-count by type, rejecting unknown types with a 400 (issue #548)', async () => {
+    await notifications.markAllMyNotificationsRead(owner.id);
+    const bookingId = '00000000-0000-4000-8000-000000000201';
+    const labOrderId = '00000000-0000-4000-8000-000000000202';
+    const paymentIntentId = '00000000-0000-4000-8000-000000000203';
+    await notifications.notify(owner.id, 'booking_confirmed', { appointmentId: bookingId });
+    await notifications.notify(owner.id, 'results_available', { labOrderId });
+    await notifications.notify(owner.id, 'payment_refunded', { paymentIntentId });
+
+    // Earlier tests in this file create their own notifications for the same owner, so
+    // assertions below match on this test's own payload markers rather than raw counts.
+    const belongsToThisTest = (item: { payload?: Record<string, unknown> }) =>
+      item.payload?.appointmentId === bookingId ||
+      item.payload?.labOrderId === labOrderId ||
+      item.payload?.paymentIntentId === paymentIntentId;
+
+    const singleType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(singleType.status).toBe(200);
+    const singleTypeOwn = singleType.body.items.filter(belongsToThisTest);
+    expect(singleTypeOwn).toHaveLength(1);
+    expect(singleTypeOwn[0].type).toBe('booking_confirmed');
+
+    const multiType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed,results_available' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(multiType.status).toBe(200);
+    expect(
+      multiType.body.items
+        .filter(belongsToThisTest)
+        .map((item: { type: string }) => item.type)
+        .sort(),
+    ).toEqual(['booking_confirmed', 'results_available']);
+
+    const unfiltered = await request(app).get('/notifications').set('Authorization', `Bearer ${owner.token}`);
+    expect(unfiltered.body.items.filter(belongsToThisTest)).toHaveLength(3);
+
+    const invalidType = await request(app)
+      .get('/notifications')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidType.status).toBe(400);
+
+    const invalidCount = await request(app)
+      .get('/notifications/unread-count')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidCount.status).toBe(400);
+  });
+
+  it('sets, changes, and clears a phone number and manages SMS consent (issue #450)', async () => {
+    const caller = await signup('sms-owner');
+
+    expect((await request(app).get('/auth/phone')).status).toBe(401);
+
+    const initial = await request(app).get('/auth/phone').set('Authorization', `Bearer ${caller.token}`);
+    expect(initial.status).toBe(200);
+    expect(initial.body.phone).toBeNull();
+    expect(initial.headers.etag).toBe(`"${initial.body.version}"`);
+
+    const missingMatch = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .send({ phone: '+2348000000001' });
+    expect(missingMatch.status).toBe(428);
+
+    const invalid = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .set('If-Match', initial.headers.etag)
+      .send({ phone: 'not-a-phone' });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.code).toBe('INVALID_PHONE');
+
+    const noPhoneOptIn = await request(app)
+      .post('/notifications/sms/opt-in')
+      .set('Authorization', `Bearer ${caller.token}`);
+    expect(noPhoneOptIn.status).toBe(400);
+    expect(noPhoneOptIn.body.code).toBe('SMS_PHONE_REQUIRED');
+
+    const setPhone = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .set('If-Match', initial.headers.etag)
+      .send({ phone: '+234 800 000 0001' });
+    expect(setPhone.status).toBe(200);
+    expect(setPhone.body.phone).toBe('+2348000000001');
+    expect(setPhone.headers.etag).toBe(`"${setPhone.body.version}"`);
+
+    const stale = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .set('If-Match', initial.headers.etag)
+      .send({ phone: '+2348000000002' });
+    expect(stale.status).toBe(412);
+
+    const optedIn = await request(app)
+      .post('/notifications/sms/opt-in')
+      .set('Authorization', `Bearer ${caller.token}`);
+    expect(optedIn.status).toBe(200);
+    expect(optedIn.body).toMatchObject({ phone: '+2348000000001', status: 'opted_in' });
+    expect(await notifications.canSendSms('+2348000000001')).toBe(true);
+
+    const optedOut = await request(app)
+      .post('/notifications/sms/opt-out')
+      .set('Authorization', `Bearer ${caller.token}`);
+    expect(optedOut.status).toBe(200);
+    expect(optedOut.body).toMatchObject({ phone: '+2348000000001', status: 'opted_out' });
+    expect(await notifications.canSendSms('+2348000000001')).toBe(false);
+
+    await request(app).post('/notifications/sms/opt-in').set('Authorization', `Bearer ${caller.token}`);
+    expect(await notifications.canSendSms('+2348000000001')).toBe(true);
+
+    const changed = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .set('If-Match', setPhone.headers.etag)
+      .send({ phone: '+2348000000002' });
+    expect(changed.status).toBe(200);
+    expect(changed.body.phone).toBe('+2348000000002');
+    expect(await notifications.canSendSms('+2348000000001')).toBe(false);
+    expect(await notifications.canSendSms('+2348000000002')).toBe(false);
+
+    const newOptIn = await request(app)
+      .post('/notifications/sms/opt-in')
+      .set('Authorization', `Bearer ${caller.token}`);
+    expect(newOptIn.status).toBe(200);
+    expect(await notifications.canSendSms('+2348000000002')).toBe(true);
+
+    const cleared = await request(app)
+      .patch('/auth/phone')
+      .set('Authorization', `Bearer ${caller.token}`)
+      .set('If-Match', changed.headers.etag)
+      .send({ phone: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.phone).toBeNull();
+    expect(await notifications.canSendSms('+2348000000002')).toBe(false);
+
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: caller.id } });
+    expect(stored.phone).toBeNull();
+  });
+
   it('keeps the in-app write when a channel adapter fails', async () => {
     const unregister = notifications.registerChannelAdapter({ channel: 'email', send: async () => { throw new Error('provider failure'); } });
     try {

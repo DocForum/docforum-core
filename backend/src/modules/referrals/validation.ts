@@ -74,6 +74,27 @@ export const incomingReferralsQuerySchema = z
   })
   .strict();
 
+// Issue #536: GET /referrals/created accepts one status or a comma-separated
+// list, reusing the same status enum as the incoming-referral filter rather
+// than a second one.
+export const createdReferralsQuerySchema = z.object({
+  status: z
+    .string()
+    .min(1)
+    .optional()
+    .transform((value, ctx) => {
+      if (value === undefined) return undefined;
+      const values = value.split(',').map((entry) => entry.trim());
+      const parsed = values.map((entry) => referralStatusSchema.safeParse(entry));
+      const invalid = parsed.find((result) => !result.success);
+      if (invalid) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid status value in "${value}".` });
+        return z.NEVER;
+      }
+      return parsed.map((result) => (result as { success: true; data: z.infer<typeof referralStatusSchema> }).data);
+    }),
+});
+
 export const adminQueueQuerySchema = z.object({
   status: referralStatusSchema.optional(),
   olderThan: z.string().regex(/^\d+[hd]$/).optional(),

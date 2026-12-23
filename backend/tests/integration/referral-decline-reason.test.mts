@@ -270,4 +270,47 @@ describe('patient declines a referral with an optional reason (issue #309)', () 
     expect(stored.declineReasonNote).toBeNull();
     expect(await declineEvents(referralId)).toHaveLength(1);
   });
+
+  describe('filters GET /referrals/created by status (issue #536)', () => {
+    it('accepts no filter, a single status, several statuses, and rejects an invalid one', async () => {
+      const pendingId = await pendingReferral('Status filter: still pending.');
+      const declinedId = await pendingReferral('Status filter: to be declined.');
+      const declined = await decline(app, patient, declinedId, { reason: { enum: 'cost' } });
+      expect(declined.status).toBe(200);
+
+      const idsOf = (body: unknown) => (body as { id: string }[]).map((row) => row.id);
+
+      // No filter: unchanged behaviour, both referrals present.
+      const unfiltered = await request(app)
+        .get('/referrals/created')
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(unfiltered.status).toBe(200);
+      expect(idsOf(unfiltered.body)).toEqual(expect.arrayContaining([pendingId, declinedId]));
+
+      // Single status.
+      const onlyDeclined = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'declined' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(onlyDeclined.status).toBe(200);
+      expect(idsOf(onlyDeclined.body)).toContain(declinedId);
+      expect(idsOf(onlyDeclined.body)).not.toContain(pendingId);
+      expect((onlyDeclined.body as { status: string }[]).every((row) => row.status === 'declined')).toBe(true);
+
+      // Several statuses, comma-separated.
+      const both = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'pending,declined' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(both.status).toBe(200);
+      expect(idsOf(both.body)).toEqual(expect.arrayContaining([pendingId, declinedId]));
+
+      // Invalid status: 400, not an empty or unfiltered list.
+      const invalid = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'not_a_real_status' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(invalid.status).toBe(400);
+    });
+  });
 });
