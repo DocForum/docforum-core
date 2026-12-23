@@ -36,6 +36,7 @@ describe('config.outbox', () => {
       retryBaseMs: 5_000,
       retryMaxMs: 60 * 60 * 1000,
       workerIntervalMs: 5_000,
+      pendingBacklogMinutes: 10,
     });
   });
 
@@ -54,6 +55,7 @@ describe('config.outbox', () => {
       retryBaseMs: 1_000,
       retryMaxMs: 2_000,
       workerIntervalMs: 1_000,
+      pendingBacklogMinutes: 10,
     });
   });
 
