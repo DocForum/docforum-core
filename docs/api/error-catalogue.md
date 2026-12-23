@@ -23,91 +23,93 @@ This page is generated — edit the catalogue and run
 
 ## Shared: envelope, auth middleware, request parsing
 
-Translation coverage: `fr` 5/45
+Translation coverage: `fr` 45/45
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
-| `ACCESS_TOKEN_ACCOUNT_DEACTIVATED` | 401 | The account behind the access token was deactivated after the token was issued. | Contact an administrator; do not keep retrying with the token. | — |
-| `ACCOUNT_DEACTIVATED` | 403 | An administrator deactivated the account. | Contact an administrator; signing in again will not help. | — |
-| `AUTHENTICATION_REQUIRED` | 401 | The route needs an authenticated caller and none was supplied. | Sign in and send the access token as `Authorization: Bearer <token>`. | — |
-| `CONFLICT` | 409 | The resource changed, or is not in the state the request needs. | Re-read the resource, then retry if the operation still makes sense. | — |
-| `CSRF_TOKEN_MISSING` | 403 | The cookie-authenticated route needs the per-session CSRF token. | Send X-CSRF-Token with the csrfToken returned by signup/login/refresh. | — |
+| `ACCESS_TOKEN_ACCOUNT_DEACTIVATED` | 401 | The account behind the access token was deactivated after the token was issued. | Contact an administrator; do not keep retrying with the token. | ✓ |
+| `ACCOUNT_DEACTIVATED` | 403 | An administrator deactivated the account. | Contact an administrator; signing in again will not help. | ✓ |
+| `AUTHENTICATION_REQUIRED` | 401 | The route needs an authenticated caller and none was supplied. | Sign in and send the access token as `Authorization: Bearer <token>`. | ✓ |
+| `CONFLICT` | 409 | The resource changed, or is not in the state the request needs. | Re-read the resource, then retry if the operation still makes sense. | ✓ |
+| `CSRF_TOKEN_MISSING` | 403 | The cookie-authenticated route needs the per-session CSRF token. | Send X-CSRF-Token with the csrfToken returned by signup/login/refresh. | ✓ |
 | `DUPLICATE_RECORD` | 409 | A database uniqueness constraint was violated. The response never names the column or constraint. | Use a different value; retrying unchanged cannot succeed. | ✓ |
 | `EMAIL_NOT_VERIFIED` | 403 | The route is gated on a verified email address (booking, referrals, payment mutations). | Verify the address through POST /auth/verify-email, then retry immediately — the guard reads the database. | ✓ |
-| `FORBIDDEN` | 403 | The caller is authenticated but lacks the role or ownership the route requires. | Use an account with the required role; retrying changes nothing. | — |
-| `GONE` | 410 | The resource existed but has expired permanently. | Request a new one; retrying the same identifier will not work. | — |
-| `IDEMPOTENCY_KEY_REUSED` | 422 | The key is bound to a different method/path/body. | Use a fresh key for a different request. | — |
-| `IF_MATCH_REQUIRED` | 428 | A mutable-resource write omitted the optimistic-concurrency precondition. | GET the resource and send its ETag as If-Match on the write. | — |
-| `IN_PROGRESS` | 409 | The first request with this key has not finished yet. | Retry with the same key after a short backoff; do not change the key. | — |
+| `FORBIDDEN` | 403 | The caller is authenticated but lacks the role or ownership the route requires. | Use an account with the required role; retrying changes nothing. | ✓ |
+| `GONE` | 410 | The resource existed but has expired permanently. | Request a new one; retrying the same identifier will not work. | ✓ |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | The key is bound to a different method/path/body. | Use a fresh key for a different request. | ✓ |
+| `IF_MATCH_REQUIRED` | 428 | A mutable-resource write omitted the optimistic-concurrency precondition. | GET the resource and send its ETag as If-Match on the write. | ✓ |
+| `IN_PROGRESS` | 409 | The first request with this key has not finished yet. | Retry with the same key after a short backoff; do not change the key. | ✓ |
 | `INTERNAL` | 500 | An unexpected server error. No internal detail is ever returned. | Retry later; if it persists, report the request id from the X-Request-Id response header. | ✓ |
-| `INVALID_ACCESS_TOKEN` | 401 | The access token is malformed, expired or no longer valid. | Refresh the session, then retry. | — |
-| `INVALID_BEARER_TOKEN` | 401 | A bearer token presented to a verifier was rejected. | Sign in again and retry with the new token. | — |
-| `INVALID_CREDENTIALS` | 401 | The email/password pair is wrong. The response is identical for unknown accounts. | Check the credentials; use the password-reset flow if forgotten. | — |
-| `INVALID_CURSOR` | 400 | The pagination cursor is malformed or was not issued by this endpoint. | Restart pagination without a cursor and use the returned nextCursor. | — |
-| `INVALID_IDEMPOTENCY_KEY` | 400 | The key is empty, too long or not printable ASCII. | Send a 1–255 character printable ASCII key. | — |
-| `INVALID_IF_MATCH` | 400 | The If-Match value is weak, a list, or not a version ETag. | Send exactly the strong ETag returned by the individual-resource read. | — |
-| `INVALID_JSON` | 400 | The body could not be parsed as JSON. | Fix the JSON syntax and retry. | — |
-| `INVALID_PATH_PARAMETER` | 400 | Express could not give the route a single string value for the parameter. | Send exactly one value for the parameter and retry. | — |
+| `INVALID_ACCESS_TOKEN` | 401 | The access token is malformed, expired or no longer valid. | Refresh the session, then retry. | ✓ |
+| `INVALID_BEARER_TOKEN` | 401 | A bearer token presented to a verifier was rejected. | Sign in again and retry with the new token. | ✓ |
+| `INVALID_CREDENTIALS` | 401 | The email/password pair is wrong. The response is identical for unknown accounts. | Check the credentials; use the password-reset flow if forgotten. | ✓ |
+| `INVALID_CURSOR` | 400 | The pagination cursor is malformed or was not issued by this endpoint. | Restart pagination without a cursor and use the returned nextCursor. | ✓ |
+| `INVALID_IDEMPOTENCY_KEY` | 400 | The key is empty, too long or not printable ASCII. | Send a 1–255 character printable ASCII key. | ✓ |
+| `INVALID_IF_MATCH` | 400 | The If-Match value is weak, a list, or not a version ETag. | Send exactly the strong ETag returned by the individual-resource read. | ✓ |
+| `INVALID_JSON` | 400 | The body could not be parsed as JSON. | Fix the JSON syntax and retry. | ✓ |
+| `INVALID_PATH_PARAMETER` | 400 | Express could not give the route a single string value for the parameter. | Send exactly one value for the parameter and retry. | ✓ |
 | `INVALID_REFERENCE` | 422 | A foreign-key constraint was violated. The response never names the table or constraint. | Check the referenced identifiers, then retry with valid ones. | ✓ |
-| `INVALID_REFRESH_TOKEN` | 401 | The refresh cookie is absent, expired, revoked or not a refresh token. | Sign in again and replace the stored tokens. | — |
-| `INVALID_REQUEST` | 400 | The request is malformed or a required value is missing; the message says which. | Fix the request as described in message and retry. Do not retry unchanged. | — |
-| `INVALID_REQUEST_BODY` | 400 | The body could not be decoded (for example a corrupt compressed payload). | Send an uncompressed or validly compressed body. | — |
-| `MISSING_ACCESS_TOKEN` | 401 | The Authorization header is absent or not a Bearer token. | Send `Authorization: Bearer <accessToken>`. | — |
-| `NO_REFRESH_TOKEN` | 401 | The refresh endpoint was called without the refresh cookie. | Send the request with credentials included. | — |
+| `INVALID_REFRESH_TOKEN` | 401 | The refresh cookie is absent, expired, revoked or not a refresh token. | Sign in again and replace the stored tokens. | ✓ |
+| `INVALID_REQUEST` | 400 | The request is malformed or a required value is missing; the message says which. | Fix the request as described in message and retry. Do not retry unchanged. | ✓ |
+| `INVALID_REQUEST_BODY` | 400 | The body could not be decoded (for example a corrupt compressed payload). | Send an uncompressed or validly compressed body. | ✓ |
+| `MISSING_ACCESS_TOKEN` | 401 | The Authorization header is absent or not a Bearer token. | Send `Authorization: Bearer <accessToken>`. | ✓ |
+| `NO_REFRESH_TOKEN` | 401 | The refresh endpoint was called without the refresh cookie. | Send the request with credentials included. | ✓ |
 | `NOT_FOUND` | 404 | The requested resource does not exist, or is not visible to the caller. | Check the identifier; do not retry unchanged. | ✓ |
-| `OBJECT_STORAGE_NOT_CONFIGURED` | 503 | The object-storage driver has no credentials in this environment. | This is an operator problem; retrying will not help. | — |
-| `ORIGIN_NOT_ALLOWED` | 403 | The request Origin is not on the environment allowlist. | Call the API from an allowlisted origin. | — |
-| `PAYLOAD_TOO_LARGE` | 413 | The body exceeds the size limit for the route. | Send less data; use the module-specific upload limits where they apply. | — |
-| `RATE_LIMITED` | 429 | A request, login or per-account throttle is exhausted. | Honour Retry-After and back off. Never treat this as a permanent account block. | — |
-| `REQUEST_ABORTED` | 400 | The client disconnected or truncated the body. | Retry with the complete body. | — |
-| `REQUEST_TIMEOUT` | 503 | The server-side deadline elapsed before the handler finished. | Retry once; a repeated timeout is worth reporting with the request id. | — |
-| `ROUTE_NOT_FOUND` | 404 | No route matches this method and path. | Check the path and method against docs/api/README.md. | — |
-| `SERVER_MISCONFIGURED` | 500 | A required setting is missing or invalid. The message names the setting, never a secret. | This is an operator problem: report it; retrying will not help. | — |
-| `SERVICE_UNAVAILABLE` | 503 | A dependency or feature the request needs is unavailable. | Retry later; the message says what is unavailable. | — |
-| `SESSION_REVOKED` | 401 | The session was revoked server-side (logout, password reset or token-version bump). | Sign in again. | — |
-| `UNPROCESSABLE_ENTITY` | 422 | The payload is well formed but semantically unacceptable. | Fix the referenced values as described in message. | — |
-| `UNSUPPORTED_CHARSET` | 415 | The Content-Type charset is not UTF-8 compatible. | Send UTF-8. | — |
-| `UNSUPPORTED_ENCODING` | 415 | The Content-Encoding is not one the server accepts. | Use identity, gzip, deflate or br. | — |
-| `UNSUPPORTED_MEDIA_TYPE` | 415 | The body or file type is not one this route accepts. | Send a supported Content-Type / file type as listed in message. | — |
-| `UPSTREAM_UNAVAILABLE` | 502 | A dependency answered with an error the API cannot recover from for this request. | Retry later; the request itself is valid. | — |
-| `VALIDATION_FAILED` | 400 | One or more request fields failed schema validation. | Read details.fields — each entry names the field, a field-level code and the reason — fix them and retry. | — |
-| `VERSION_CONFLICT` | 412 | The conditional write matched no row: someone else moved the record. | Re-read, reapply the change to the new version and retry with the new ETag. | — |
+| `OBJECT_STORAGE_NOT_CONFIGURED` | 503 | The object-storage driver has no credentials in this environment. | This is an operator problem; retrying will not help. | ✓ |
+| `ORIGIN_NOT_ALLOWED` | 403 | The request Origin is not on the environment allowlist. | Call the API from an allowlisted origin. | ✓ |
+| `PAYLOAD_TOO_LARGE` | 413 | The body exceeds the size limit for the route. | Send less data; use the module-specific upload limits where they apply. | ✓ |
+| `RATE_LIMITED` | 429 | A request, login or per-account throttle is exhausted. | Honour Retry-After and back off. Never treat this as a permanent account block. | ✓ |
+| `REQUEST_ABORTED` | 400 | The client disconnected or truncated the body. | Retry with the complete body. | ✓ |
+| `REQUEST_TIMEOUT` | 503 | The server-side deadline elapsed before the handler finished. | Retry once; a repeated timeout is worth reporting with the request id. | ✓ |
+| `ROUTE_NOT_FOUND` | 404 | No route matches this method and path. | Check the path and method against docs/api/README.md. | ✓ |
+| `SERVER_MISCONFIGURED` | 500 | A required setting is missing or invalid. The message names the setting, never a secret. | This is an operator problem: report it; retrying will not help. | ✓ |
+| `SERVICE_UNAVAILABLE` | 503 | A dependency or feature the request needs is unavailable. | Retry later; the message says what is unavailable. | ✓ |
+| `SESSION_REVOKED` | 401 | The session was revoked server-side (logout, password reset or token-version bump). | Sign in again. | ✓ |
+| `UNPROCESSABLE_ENTITY` | 422 | The payload is well formed but semantically unacceptable. | Fix the referenced values as described in message. | ✓ |
+| `UNSUPPORTED_CHARSET` | 415 | The Content-Type charset is not UTF-8 compatible. | Send UTF-8. | ✓ |
+| `UNSUPPORTED_ENCODING` | 415 | The Content-Encoding is not one the server accepts. | Use identity, gzip, deflate or br. | ✓ |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | The body or file type is not one this route accepts. | Send a supported Content-Type / file type as listed in message. | ✓ |
+| `UPSTREAM_UNAVAILABLE` | 502 | A dependency answered with an error the API cannot recover from for this request. | Retry later; the request itself is valid. | ✓ |
+| `VALIDATION_FAILED` | 400 | One or more request fields failed schema validation. | Read details.fields — each entry names the field, a field-level code and the reason — fix them and retry. | ✓ |
+| `VERSION_CONFLICT` | 412 | The conditional write matched no row: someone else moved the record. | Re-read, reapply the change to the new version and retry with the new ETag. | ✓ |
 
 ## Auth
 
-Translation coverage: `fr` 0/29
+Translation coverage: `fr` 31/31
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
-| `EMAIL_ALREADY_VERIFIED` | 409 | A verification/resend was attempted on an already verified address. | Nothing to do; continue with the normal flow. | — |
-| `EMAIL_TAKEN` | 409 | The email address is already in use (case-insensitive). | Sign in instead, or use another address. | — |
-| `EMAIL_UNCHANGED` | 400 | An email-change request named the current address. | Send a different address. | — |
-| `EMAIL_VERIFICATION_RATE_LIMITED` | 429 | A verification email went out within the resend interval. | Wait the interval stated in message before requesting another. | — |
-| `INVALID_EMAIL` | 400 | The supplied address is not a valid email. | Send a valid, normalised email address. | — |
-| `INVALID_MFA_TOKEN` | 401 | The short-lived mfaToken is missing, expired or not for this account. | Sign in again to obtain a fresh mfaToken. | — |
-| `INVALID_PASSWORD_RESET_TOKEN` | 400 | The reset token is unknown, already used or expired. | Request a new password-reset email. | — |
-| `INVALID_TOKEN` | 400 | A single-use token is unknown or malformed. | Request a new token through the flow that issued it. | — |
-| `INVALID_TOTP_CODE` | 401 | The TOTP or recovery code presented at login was wrong or expired. | Retry with the current code from the authenticator app, or a recovery code. | — |
-| `INVALID_TOTP_ENROLLMENT_CODE` | 400 | The code presented while confirming 2FA enrolment was wrong or expired. | Retry with a current code from the authenticator app. | — |
-| `INVALID_VERIFICATION_TOKEN` | 400 | The verification token is unknown, malformed or already used. | Request a new verification email. | — |
-| `LOGIN_THROTTLED` | 429 | The per-email or per-IP login throttle is backing off or locked. | Honour Retry-After. The response is identical for existing and unknown accounts, and for a lock and a backoff. | — |
-| `MFA_NOT_ENABLED` | 401 | A second-factor verification was attempted for an account without 2FA. | Sign in with the password-only flow. | — |
-| `PASSWORD_COMMONLY_BREACHED` | 400 | The password is on the common-password denylist. | Choose a longer, less predictable password. | — |
-| `PASSWORD_CONFIRMATION_FAILED` | 403 | The current password supplied as confirmation was wrong. | Retry with the correct current password. | — |
-| `PASSWORD_RESET_RATE_LIMITED` | 429 | The password-reset throttle is exhausted. | Wait before requesting another reset email. | — |
-| `PASSWORD_TOO_LONG` | 400 | The password exceeds the maximum UTF-8 byte length. | Shorten the password to the byte limit stated in message. | — |
-| `PASSWORD_TOO_SHORT` | 400 | The password is below the minimum length. | Use at least the minimum length stated in message. | — |
-| `PASSWORD_UNCHANGED` | 400 | A password change reused the current password. | Choose a different password. | — |
-| `SESSION_NOT_FOUND` | 404 | No live session matches the identifier, or it was already revoked. | Refresh the session list. | — |
-| `SIGNUP_ROLE_NOT_ALLOWED` | 400 | Facility and admin accounts are created by an administrator. | Sign up as patient or doctor, or ask an administrator for an invited account. | — |
-| `TOKEN_ALREADY_USED` | 400 | The single-use token was redeemed already. | Request a new token. | — |
-| `TOKEN_EXPIRED` | 400 | The token passed its TTL. | Request a new token. | — |
-| `TOTP_CODE_ALREADY_USED` | 400 | The TOTP time step was already consumed while confirming enrolment. | Wait for the next time step and retry. | — |
-| `TOTP_CODE_REPLAYED` | 401 | The TOTP time step (or recovery code) was already consumed at login. | Wait for the next time step or use another recovery code. | — |
-| `TWO_FACTOR_ALREADY_ENABLED` | 409 | An enrolment was attempted while 2FA is already on, or it was enabled concurrently. | Disable 2FA first if re-enrolling; otherwise nothing to do. | — |
-| `TWO_FACTOR_NOT_ENABLED` | 409 | A 2FA-management action requires an enabled 2FA enrolment. | Enrol with POST /auth/2fa/setup first. | — |
-| `TWO_FACTOR_SETUP_REQUIRED` | 400 | A 2FA confirmation arrived without a pending setup. | Call POST /auth/2fa/setup, then confirm with a code. | — |
-| `VERIFICATION_TOKEN_EXPIRED` | 400 | The verification token passed its TTL. | Request a new verification email. | — |
+| `EMAIL_ALREADY_VERIFIED` | 409 | A verification/resend was attempted on an already verified address. | Nothing to do; continue with the normal flow. | ✓ |
+| `EMAIL_TAKEN` | 409 | The email address is already in use (case-insensitive). | Sign in instead, or use another address. | ✓ |
+| `EMAIL_UNCHANGED` | 400 | An email-change request named the current address. | Send a different address. | ✓ |
+| `EMAIL_VERIFICATION_RATE_LIMITED` | 429 | A verification email went out within the resend interval. | Wait the interval stated in message before requesting another. | ✓ |
+| `INVALID_EMAIL` | 400 | The supplied address is not a valid email. | Send a valid, normalised email address. | ✓ |
+| `INVALID_MFA_TOKEN` | 401 | The short-lived mfaToken is missing, expired or not for this account. | Sign in again to obtain a fresh mfaToken. | ✓ |
+| `INVALID_PASSWORD_RESET_TOKEN` | 400 | The reset token is unknown, already used or expired. | Request a new password-reset email. | ✓ |
+| `INVALID_PHONE` | 400 | The supplied phone number could not be normalised to E.164. | Send a number in E.164 form, for example +2348000000000, or null to clear it. | ✓ |
+| `INVALID_TOKEN` | 400 | A single-use token is unknown or malformed. | Request a new token through the flow that issued it. | ✓ |
+| `INVALID_TOTP_CODE` | 401 | The TOTP or recovery code presented at login was wrong or expired. | Retry with the current code from the authenticator app, or a recovery code. | ✓ |
+| `INVALID_TOTP_ENROLLMENT_CODE` | 400 | The code presented while confirming 2FA enrolment was wrong or expired. | Retry with a current code from the authenticator app. | ✓ |
+| `INVALID_VERIFICATION_TOKEN` | 400 | The verification token is unknown, malformed or already used. | Request a new verification email. | ✓ |
+| `LOGIN_THROTTLED` | 429 | The per-email or per-IP login throttle is backing off or locked. | Honour Retry-After. The response is identical for existing and unknown accounts, and for a lock and a backoff. | ✓ |
+| `MFA_NOT_ENABLED` | 401 | A second-factor verification was attempted for an account without 2FA. | Sign in with the password-only flow. | ✓ |
+| `PASSWORD_COMMONLY_BREACHED` | 400 | The password is on the common-password denylist. | Choose a longer, less predictable password. | ✓ |
+| `PASSWORD_CONFIRMATION_FAILED` | 403 | The current password supplied as confirmation was wrong. | Retry with the correct current password. | ✓ |
+| `PASSWORD_RESET_RATE_LIMITED` | 429 | The password-reset throttle is exhausted. | Wait before requesting another reset email. | ✓ |
+| `PASSWORD_TOO_LONG` | 400 | The password exceeds the maximum UTF-8 byte length. | Shorten the password to the byte limit stated in message. | ✓ |
+| `PASSWORD_TOO_SHORT` | 400 | The password is below the minimum length. | Use at least the minimum length stated in message. | ✓ |
+| `PASSWORD_UNCHANGED` | 400 | A password change reused the current password. | Choose a different password. | ✓ |
+| `SESSION_NOT_FOUND` | 404 | No live session matches the identifier, or it was already revoked. | Refresh the session list. | ✓ |
+| `SIGNUP_ROLE_NOT_ALLOWED` | 400 | Facility and admin accounts are created by an administrator. | Sign up as patient or doctor, or ask an administrator for an invited account. | ✓ |
+| `TOKEN_ALREADY_USED` | 400 | The single-use token was redeemed already. | Request a new token. | ✓ |
+| `TOKEN_EXPIRED` | 400 | The token passed its TTL. | Request a new token. | ✓ |
+| `TOTP_CODE_ALREADY_USED` | 400 | The TOTP time step was already consumed while confirming enrolment. | Wait for the next time step and retry. | ✓ |
+| `TOTP_CODE_REPLAYED` | 401 | The TOTP time step (or recovery code) was already consumed at login. | Wait for the next time step or use another recovery code. | ✓ |
+| `TWO_FACTOR_ALREADY_ENABLED` | 409 | An enrolment was attempted while 2FA is already on, or it was enabled concurrently. | Disable 2FA first if re-enrolling; otherwise nothing to do. | ✓ |
+| `TWO_FACTOR_NOT_ENABLED` | 409 | A 2FA-management action requires an enabled 2FA enrolment. | Enrol with POST /auth/2fa/setup first. | ✓ |
+| `TWO_FACTOR_SETUP_REQUIRED` | 400 | A 2FA confirmation arrived without a pending setup. | Call POST /auth/2fa/setup, then confirm with a code. | ✓ |
+| `UNSUPPORTED_LOCALE` | 400 | The requested preferred language is not in the supported list (en, fr). | Send one of the supported locale values; the list comes from the i18n module. | ✓ |
+| `VERIFICATION_TOKEN_EXPIRED` | 400 | The verification token passed its TTL. | Request a new verification email. | ✓ |
 
 ## Users and admin invites
 
@@ -128,10 +130,11 @@ Translation coverage: `fr` 0/10
 
 ## Patients, guardianship and exports
 
-Translation coverage: `fr` 0/8
+Translation coverage: `fr` 0/9
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
+| `DEPENDENT_HAS_RECORDS` | 409 | A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent. | Keep the dependent profile; profiles with records cannot be deleted. | — |
 | `DEPENDENT_NOT_A_MINOR` | 400 | A guardianship was requested for someone at or over the age of majority. | Have the adult create their own account. | — |
 | `EXPORT_EXPIRED` | 410 | The export bundle passed its retention window and was deleted. | Request a new export. | — |
 | `EXPORT_NOT_FOUND` | 404 | No export job matches the identifier for this patient. | Request a new export. | — |
@@ -312,10 +315,11 @@ Translation coverage: `fr` 0/20
 
 ## Prescriptions
 
-Translation coverage: `fr` 0/2
+Translation coverage: `fr` 0/3
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
+| `PRESCRIPTION_DUPLICATE_DRUG` | 400 | The same drug appears more than once in one prescription, whatever its dosage. | List each drug once. A correction is a new prescription with supersedesPrescriptionId. | — |
 | `PRESCRIPTION_EMPTY` | 400 | Fulfillment was requested for a prescription with no items. | Issue the prescription with at least one item. | — |
 | `PRESCRIPTION_NOT_FOUND` | 404 | No prescription matches the identifier. | Check the prescription id. | — |
 
@@ -385,7 +389,7 @@ Translation coverage: `fr` 0/34
 
 ## Facilities and pricing
 
-Translation coverage: `fr` 0/20
+Translation coverage: `fr` 0/21
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
@@ -408,6 +412,7 @@ Translation coverage: `fr` 0/20
 | `NOT_FACILITY_OWNER` | 403 | The caller is not the owner of the facility whose prices are being changed. | Use the owning facility account. | — |
 | `PRICE_EFFECTIVE_FROM_CONFLICT` | 409 | Price versions are unique per item, asset and effective date. | Use a different effectiveFrom. | — |
 | `PRICE_ON_REQUEST` | 422 | The facility has not published a price for the catalog item. | Send a manual amount, or choose a facility that published a price. | — |
+| `SORT_PRICE_REQUIRES_CATALOG_ITEM` | 400 | Prices in different assets are not comparable, so sorting by price needs a priced catalog item. | Send catalogItemCode (and optionally asset) together with sort=price. | — |
 | `VERIFY_RATE_LIMITED` | 429 | The facility verification throttle is exhausted. | Wait before retrying. | — |
 
 ## Payments
@@ -464,20 +469,23 @@ Translation coverage: `fr` 0/45
 
 ## Notifications
 
-Translation coverage: `fr` 0/3
+Translation coverage: `fr` 0/4
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
 | `INVALID_NOTIFICATION_PAYLOAD` | 400 | A notification payload does not match its template. | Fix the payload fields described in message. | — |
 | `NOTIFICATION_NOT_FOUND` | 404 | No notification matches the identifier for this caller. | Refresh the inbox. | — |
+| `SMS_PHONE_REQUIRED` | 400 | The caller has no phone number on the account. | Set a phone number with PATCH /auth/phone, then retry. | — |
 | `STREAM_LIMIT` | 429 | The per-user concurrent stream limit was reached. | Close an existing stream before opening another. | — |
 
 ## Medications
 
-Translation coverage: `fr` 0/2
+Translation coverage: `fr` 0/4
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
+| `MEDICATION_DUPLICATE` | 409 | An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue. | Pick different variant fields, or update the existing row instead. | — |
+| `MEDICATION_NOT_FOUND` | 404 | No medication matches the identifier. | Check the medication id. | — |
 | `MEDICATION_QUERY_TOO_SHORT` | 400 | The medication autocomplete query is too short to be useful. | Send at least two characters. | — |
 | `UNKNOWN_MEDICATION` | 400 | A prescription item named medication ids not in the catalogue. | Pick ids from GET /medications, or use the unlisted-medication path. | — |
 
@@ -508,8 +516,9 @@ Translation coverage: `fr` 0/1
 
 ## Lab tests
 
-Translation coverage: `fr` 0/1
+Translation coverage: `fr` 0/2
 
 | Code | HTTP | Meaning | Client guidance | `fr` |
 |---|---|---|---|---|
+| `LAB_TEST_DUPLICATE` | 409 | An admin tried to create a lab test whose code or name is already in the catalogue. | Pick a different code/name, or update the existing row instead. | — |
 | `LAB_TEST_NOT_FOUND` | 404 | No lab test matches the catalog code. | Pick a code from the lab test catalogue. | — |

@@ -149,6 +149,7 @@ async function main() {
   await copyLocal('PRD.md', 'product/prd.md');
   await copyLocal('ARCHITECTURE.md', 'architecture/overview.md');
   await copyLocal('ARCHITECTURE_ESSENTIALS.md', 'architecture/essentials.md');
+  await copyLocal('docs/module-graph.md', 'architecture/module-graph.md'); // issue #539
   await copyLocal('ROADMAP.md', 'roadmap/core.md');
   await copyLocal('docs/glossary.md', 'glossary.md');
   await syncOpenApiAndApiPages();
