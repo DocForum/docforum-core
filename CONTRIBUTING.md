@@ -122,6 +122,15 @@ and a `docs.d/` fragment for the module's API rows. Generated placeholders
 compile under `npm run typecheck`; replace them as the module's first real
 routes and services land.
 
+## 3.2 Running and debugging the test suites
+
+`backend/tests/README.md` is the testing guide: which npm script runs the
+unit, integration, property and testnet suites, the Postgres port each
+integration file uses, how to run one file or one test, how to debug a
+failing integration test, how to clean up a stale embedded cluster, and how
+to use the factories in `tests/factories/`. Booking, referral, order and
+payment flows need integration tests, not only unit tests (`AGENTS.md`).
+
 ## 4. Opening the PR
 
 - Branch off `main`.

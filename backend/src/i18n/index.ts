@@ -47,6 +47,13 @@ export function formatMessage(locale: Locale, key: string, values: Record<string
   return String(new IntlMessageFormat(message, locale).format(values));
 }
 
+/** The message for an error response. English is the source language, so an
+ * English response keeps the thrower's own message, which can be more
+ * specific than the catalogue default (issue #466). Another locale gets the
+ * translated catalogue text when one exists, and the thrower's message
+ * otherwise. */
 export function localizedErrorMessage(locale: Locale, code: string | undefined, fallback: string): string {
-  return code && catalogs.en[`errors.${code}`] ? formatMessage(locale, `errors.${code}`) : fallback;
+  if (!code || locale === 'en') return fallback;
+  const key = `errors.${code}`;
+  return catalogs[locale][key] ? formatMessage(locale, key) : fallback;
 }

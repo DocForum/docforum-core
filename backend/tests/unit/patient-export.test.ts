@@ -2,6 +2,7 @@
 // format, the chunking memory bound, section-failure handling, the
 // registry's wiring rules, and keyset pagination. Database-backed behaviour
 // (ownership, lifecycle, expiry) is in tests/integration/patient-export.test.mts.
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   ChunkWriter,
@@ -70,6 +71,24 @@ describe('writeExportBundle', () => {
     });
     expect(writer.totalBytes).toBe(Buffer.byteLength(chunks.join('')));
     expect(writer.chunkCount).toBe(chunks.length);
+    // Issue #370: the checksum covers exactly the bytes written, computed
+    // incrementally across chunks.
+    expect(writer.sha256).toBe(createHash('sha256').update(chunks.join(''), 'utf8').digest('hex'));
+  });
+
+  it('hashes multi-chunk bundles incrementally to the same digest as the joined bytes (issue #370)', async () => {
+    const { chunks, sink } = memorySink();
+    const writer = new ChunkWriter(sink, 32);
+    await writeExportBundle({
+      exportId: 'multi',
+      generatedAt,
+      subject,
+      sections: [section('names', [[{ name: 'Adébáyọ̀ Ọlọ́run', n: 1 }, { name: 'Ñandú', n: 2 }]])],
+      pageSize: 10,
+      writer,
+    });
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(writer.sha256).toBe(createHash('sha256').update(chunks.join(''), 'utf8').digest('hex'));
   });
 
   it('flushes bounded chunks while paging, before later pages are fetched', async () => {
