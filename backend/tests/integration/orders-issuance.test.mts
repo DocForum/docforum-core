@@ -239,7 +239,7 @@ describe('issue #10: issuing prescriptions and lab orders from a consultation', 
       });
       expect(res.body.items).toHaveLength(1);
       expect(res.body.items[0]).toMatchObject(ITEM);
-      expect(res.body.paymentIntent).toMatchObject({ prescriptionId: res.body.id, labOrderId: null, status: 'created', amount: '1500000' });
+      expect(res.body.paymentIntent).toMatchObject({ prescriptionId: res.body.id, labOrderId: null, status: 'created', amount: '1500000', amountDecimal: '0.1500000' });
 
       const row = await prisma.prescription.findUniqueOrThrow({ where: { id: res.body.id }, include: { items: true } });
       expect(row.prescribingDoctorId).toBe(treatingDoctorProfileId);
@@ -448,6 +448,39 @@ describe('issue #10: issuing prescriptions and lab orders from a consultation', 
   });
 
   describe('request validation', () => {
+    it('rejects a prescription with a duplicate drug (issue #371) with 400 PRESCRIPTION_DUPLICATE_DRUG', async () => {
+      const counts = await orderCounts();
+      const res = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send({ ...prescriptionBody(), items: [ITEM, { ...ITEM, drugName: '  amoxicillin ', dosage: '250 mg' }] });
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(res.body.code).toBe('PRESCRIPTION_DUPLICATE_DRUG');
+      expect(res.body.message.toLowerCase()).toContain('amoxicillin');
+      expect(await orderCounts()).toEqual(counts);
+    });
+
+    it('applies the duplicate rule to corrections too', async () => {
+      const counts = await orderCounts();
+      const original = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send(prescriptionBody());
+      expect(original.status, JSON.stringify(original.body)).toBe(201);
+      const correction = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send({
+          ...prescriptionBody(),
+          supersedesPrescriptionId: original.body.id,
+          items: [ITEM, { ...ITEM, dosage: '250 mg' }],
+        });
+      expect(correction.status, JSON.stringify(correction.body)).toBe(400);
+      expect(correction.body.code).toBe('PRESCRIPTION_DUPLICATE_DRUG');
+      // Only the original prescription was written; the refused correction wrote nothing.
+      expect(await orderCounts()).toEqual({ ...counts, prescriptions: counts.prescriptions + 1, items: counts.items + 1, intents: counts.intents + 1 });
+    });
+
     it('rejects malformed bodies with 400 and writes nothing', async () => {
       const counts = await orderCounts();
       const bad = [

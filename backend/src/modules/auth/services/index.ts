@@ -20,6 +20,8 @@ import {
   findVerificationTokenByHash,
   markUserEmailVerified,
   replaceVerificationToken,
+  updateUserLocale,
+  updateUserPhone,
 } from '../repositories';
 import { hashPassword, verifyPassword, validatePasswordStrength } from './password';
 import { signAccessToken, signMfaToken, signRefreshToken, verifyMfaToken, verifyRefreshToken } from './tokens';
@@ -38,7 +40,10 @@ import { csrfTokensMatch, generateCsrfToken } from '../../../middleware/csrf';
 import { redeemAdminInvite } from '../../users/services';
 import type { PatientExportSection } from '../../patients/services';
 import type { Locale } from '../../../i18n';
-import { formatMessage, resolveLocale } from '../../../i18n';
+import { formatMessage, isSupportedLocale, resolveLocale } from '../../../i18n';
+import { versionConflict } from '../../../middleware/optimistic-concurrency';
+import { normalizedPhone } from '../../../config/sections/notifications';
+import { optSmsOut } from '../../notifications/services';
 import * as twoFactor from './two-factor';
 import { randomBytes } from 'node:crypto';
 import type { Prisma, Role } from '@prisma/client';
@@ -65,6 +70,60 @@ export type { TwoFactorEnrolment, TwoFactorSetup, TwoFactorStatus } from './two-
 export async function getNotificationRecipient(userId: string) {
   const user = await findUserById(userId);
   return user ? { email: user.email, phone: user.phone } : null;
+}
+
+const E164_PHONE = /^\+[1-9]\d{7,14}$/;
+
+export interface PhoneView {
+  phone: string | null;
+  version: number;
+}
+
+function requireActiveUser<T extends { deletedAt: Date | null; deactivatedAt: Date | null }>(
+  user: T | null,
+): asserts user is T {
+  if (!user || user.deletedAt) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  if (user.deactivatedAt) throw new HttpError('ACCOUNT_DEACTIVATED', 'This account has been deactivated.');
+}
+
+/** Normalise with the shared SMS helper, then require E.164. */
+export function parseE164Phone(value: string): string {
+  const normalised = normalizedPhone(value.trim());
+  if (!E164_PHONE.test(normalised)) {
+    throw new HttpError('INVALID_PHONE', 'Phone number must be a valid E.164 number.');
+  }
+  return normalised;
+}
+
+export async function getMyPhone(userId: string): Promise<PhoneView> {
+  const user = await findUserById(userId);
+  requireActiveUser(user);
+  return { phone: user.phone, version: user.version };
+}
+
+/** Sets or clears `User.phone`. A changed or cleared number opts the old
+ * number out of SMS; the new number starts without consent (issue #450).
+ * Ownership of the number is not verified here. */
+export async function updateMyPhone(
+  userId: string,
+  version: number,
+  phone: string | null,
+): Promise<PhoneView> {
+  const user = await findUserById(userId);
+  requireActiveUser(user);
+
+  const nextPhone = phone === null ? null : parseE164Phone(phone);
+  const previousPhone = user.phone;
+  const previousNormalised = previousPhone ? normalizedPhone(previousPhone) : null;
+
+  const updated = await updateUserPhone(userId, version, nextPhone);
+  if (!updated) throw versionConflict();
+
+  if (previousNormalised && previousNormalised !== nextPhone) {
+    await optSmsOut(userId, previousNormalised);
+  }
+
+  return { phone: updated.phone, version: updated.version };
 }
 
 // Password reset (Phase 8 #33) lives in its own file; re-exported here so
@@ -283,6 +342,42 @@ export async function signupWithInvite(input: SignupWithInviteInput, context: Se
     },
     ...tokens,
   };
+}
+
+/**
+ * Changes the caller's preferred language (Phase 9, issue #468).
+ *
+ * The value is checked against the i18n module's own list, so validation can
+ * never drift from the catalogues. Everything that reads `User.locale` from
+ * the database — verification and reset emails, notifications, the exported
+ * account section — uses the new value on the next read, so emails sent from
+ * now on are already in the new language.
+ *
+ * Error messages do NOT change immediately: the error handler resolves the
+ * request's language from the access token (`req.user.locale`), and existing
+ * access tokens carry the old value until they are replaced. The change
+takes effect for error messages on the next `POST /auth/refresh` (or the next
+ * login), at most one access-token TTL away. `tokenVersion` is deliberately
+ * not bumped: changing a display preference must not sign the user out.
+ */
+export interface UpdateLocaleResult {
+  locale: Locale;
+  version: number;
+}
+
+export async function updateLocale(userId: string, locale: string): Promise<UpdateLocaleResult> {
+  const normalized = locale.trim().toLowerCase();
+  if (!isSupportedLocale(normalized)) {
+    throw new HttpError(
+      'UNSUPPORTED_LOCALE',
+      'That language is not supported. Supported languages are English and French.',
+    );
+  }
+
+  const updated = await updateUserLocale(userId, normalized);
+  if (!updated) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+
+  return { locale: updated.locale as Locale, version: updated.version };
 }
 
 export interface LoginInput {

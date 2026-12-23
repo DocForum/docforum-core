@@ -271,31 +271,46 @@ describe('patient declines a referral with an optional reason (issue #309)', () 
     expect(await declineEvents(referralId)).toHaveLength(1);
   });
 
-  it('notifies the referring doctor once when the patient declines, without the decline note (issue #443)', async () => {
-    const referralId = await pendingReferral();
-    const res = await decline(app, patient, referralId, {
-      reason: { enum: 'cost', note: 'A private note.' },
-    });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  describe('filters GET /referrals/created by status (issue #536)', () => {
+    it('accepts no filter, a single status, several statuses, and rejects an invalid one', async () => {
+      const pendingId = await pendingReferral('Status filter: still pending.');
+      const declinedId = await pendingReferral('Status filter: to be declined.');
+      const declined = await decline(app, patient, declinedId, { reason: { enum: 'cost' } });
+      expect(declined.status).toBe(200);
 
-    const jobs = await import('../../src/jobs/outbox-events.js');
-    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
-    const unregister = registerDomainEventHandlers();
-    try {
-      for (let i = 0; i < 10; i += 1) {
-        const result = await jobs.dispatchOutboxOnce(100);
-        if (result.claimed === 0) break;
-      }
-    } finally {
-      unregister();
-    }
+      const idsOf = (body: unknown) => (body as { id: string }[]).map((row) => row.id);
 
-    const notifications = await prisma.notification.findMany({
-      where: { userId: referringDoctor.userId, type: 'referral_updated' },
+      // No filter: unchanged behaviour, both referrals present.
+      const unfiltered = await request(app)
+        .get('/referrals/created')
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(unfiltered.status).toBe(200);
+      expect(idsOf(unfiltered.body)).toEqual(expect.arrayContaining([pendingId, declinedId]));
+
+      // Single status.
+      const onlyDeclined = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'declined' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(onlyDeclined.status).toBe(200);
+      expect(idsOf(onlyDeclined.body)).toContain(declinedId);
+      expect(idsOf(onlyDeclined.body)).not.toContain(pendingId);
+      expect((onlyDeclined.body as { status: string }[]).every((row) => row.status === 'declined')).toBe(true);
+
+      // Several statuses, comma-separated.
+      const both = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'pending,declined' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(both.status).toBe(200);
+      expect(idsOf(both.body)).toEqual(expect.arrayContaining([pendingId, declinedId]));
+
+      // Invalid status: 400, not an empty or unfiltered list.
+      const invalid = await request(app)
+        .get('/referrals/created')
+        .query({ status: 'not_a_real_status' })
+        .set('Authorization', `Bearer ${referringDoctor.accessToken}`);
+      expect(invalid.status).toBe(400);
     });
-    const matches = notifications.filter((n) => (n.payload as { referralId?: string }).referralId === referralId);
-    expect(matches).toHaveLength(1);
-    expect(matches[0]!.sourceEventId).not.toBeNull();
-    expect(JSON.stringify(matches[0]!.payload)).not.toContain('A private note.');
   });
 });

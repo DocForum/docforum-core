@@ -8,6 +8,7 @@ import {
   setMySpecialtiesSchema,
   setSymptomSpecialtiesSchema,
   setVerificationStatusSchema,
+  specialtyListQuerySchema,
   symptomAutocompleteQuerySchema,
   updateDoctorProfileSchema,
   updateSpecialtySchema,
@@ -51,8 +52,16 @@ export async function revokeCalendarFeed(req: Request, res: Response) {
 }
 
 export async function listSpecialties(req: Request, res: Response) {
-  const specialties = await doctorsService.listSpecialties();
-  const etag = `"${createHash('md5').update(specialties.map((s) => s.name + s.slug).sort().join(',')).digest('hex')}"`;
+  // Issue #366: each item carries its verified-doctor count (computed in one
+  // grouped query) and `?nonEmpty=true` hides specialties with none.
+  const query = specialtyListQuerySchema.parse(req.query);
+  const specialties = await doctorsService.listSpecialties({
+    withVerifiedDoctorCount: true,
+    nonEmpty: query.nonEmpty,
+  });
+  const etag = `"${createHash('md5')
+    .update(specialties.map((s) => `${s.name}${s.slug}${s.verifiedDoctorCount ?? ''}`).sort().join(','))
+    .digest('hex')}"`;
 
   const ifNoneMatch = req.headers['if-none-match'] as string | undefined;
   if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {

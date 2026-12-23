@@ -142,7 +142,9 @@ an hour as an incident rather than a queue.
    `lastError` and the two timestamps — payloads are never exposed. Retries before
    the fifth attempt are quiet: 25 events per 5-second pass, backoff from 5
    seconds to an hour, so an event can be pending and healthy at the same time
-   your alert fires.
+   your alert fires. Before acting on a dead letter, follow the outbox
+   dead-letter runbook (`docs/runbooks/outbox-dead-letters.md`): it covers
+   each code and the chain check a financial event needs before any retry.
 7. Record the outcome where the money lives: the intent's status and the audit
    rows are the books. If the escrow was real and unlinked, `npm run
    reconcile:escrows -- --adopt=... --escrow-id=... --contract-id=... --confirm`
@@ -249,7 +251,9 @@ assumed:
   no way to mark an event handled, so the endpoint's unmatched count grows
   forever. Triage time has to be tracked outside it.
 - No requeue. A dead-lettered event is not replayable through the API; there is
-  no admin endpoint for it.
+  no admin endpoint for it. What can be done instead is in the outbox
+  dead-letter runbook (`docs/runbooks/outbox-dead-letters.md`, "Retrying an
+  event").
 - No durable alert record. Nothing is written for the alert itself — `alertedAt`
   is the only evidence it was sent, and it does not say where.
 - No funding switch for in-flight or already-escrowed payments. The feature flag

@@ -14,6 +14,7 @@ import type { Prisma } from '@prisma/client';
 import { paginate, type PatientExportSection, type ExportSubject, getPatientUserIdByProfileId } from '../../patients/services';
 import { publish } from '../../../events';
 import { formatOrderResponse } from '../../../utils/order-utils';
+import { duplicateDrugLabel, normaliseDrugName } from '../validation';
 
 /** The consultation step of the ordering flow.
  *
@@ -83,6 +84,12 @@ async function createOrderPayment(tx: Prisma.TransactionClient, input: {
   facilityProfileId: string; amountStroops: bigint; supersedesId: string | null; catalogItemCode: string | null;
 }) {
   return paymentsService.createIntentForIssuedOrder(tx, input);
+}
+
+/** Issue #368: the issued-order response embeds its payment intent, so it
+ * carries `amountDecimal` next to the smallest-unit `amount` too. */
+function withDecimalAmount<T extends { amount: bigint; assetCode: string }>(paymentIntent: T): T & { amountDecimal: string | null } {
+  return { ...paymentIntent, amountDecimal: paymentsService.amountDecimalForAsset(paymentIntent.amount, paymentIntent.assetCode) };
 }
 
 /** A prescription item after the controlled-vocabulary step: the display
@@ -174,6 +181,19 @@ export async function issuePrescription(actor: auditService.AuditActor, input: {
       // Issue #69: link/snapshot the controlled vocabulary before the
       // append-only row is written, in the same transaction.
       const items = await resolvePrescriptionItems(tx, input.items);
+      // Issue #371: the schema rejects repeated request names/ids; this catches
+      // a catalog-linked item whose snapshotted display name repeats an unlisted
+      // item's text (validation cannot know the catalog name yet). Same rule:
+      // one line per drug, whatever the dosage.
+      const seenDrugs = new Set<string>();
+      for (const entry of items) {
+        const key = normaliseDrugName(entry.drugName);
+        if (seenDrugs.has(key)) {
+          throw new HttpError('PRESCRIPTION_DUPLICATE_DRUG',
+            `Duplicate drug "${duplicateDrugLabel({ drugName: entry.drugName, medicationId: entry.medicationId ?? undefined })}": each drug may appear only once in a prescription, at any dosage.`);
+        }
+        seenDrugs.add(key);
+      }
       const order = await ordersRepo.createPrescription(tx, {
         consultationId: consultation.id, patientProfileId: appointment.patientProfileId,
         prescribingDoctorId: appointment.doctorProfileId, facilityProfileId: input.facilityProfileId,
@@ -194,9 +214,7 @@ export async function issuePrescription(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
-      // Issue #444: notify the patient (corrections included) in the same transaction.
-      await publish(tx, 'order.issued', { orderType: 'prescription', orderId: order.id, patientUserId });
-      return { ...order, paymentIntent };
+      return { ...order, paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
     if (isUniqueViolation(error)) throw new HttpError('ORDER_CORRECTION_CONFLICT', 'This order already has a correction or payment intent.');
@@ -249,9 +267,7 @@ export async function issueLabOrder(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
-      // Issue #444: notify the patient (corrections included) in the same transaction.
-      await publish(tx, 'order.issued', { orderType: 'lab_order', orderId: order.id, patientUserId });
-      return { ...order, notes: decryptField(order.notes), paymentIntent };
+      return { ...order, notes: decryptField(order.notes), paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
     if (isUniqueViolation(error)) throw new HttpError('ORDER_CORRECTION_CONFLICT', 'This order already has a correction or payment intent.');

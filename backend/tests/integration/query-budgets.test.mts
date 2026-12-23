@@ -49,6 +49,8 @@ describe('query budgets for list endpoints', () => {
 
   let smallPatientToken: string;
   let manyPatientToken: string;
+  let smallPatientUserId: string;
+  let manyPatientUserId: string;
   let smallDoctorToken: string;
   let manyDoctorToken: string;
   let smallFacilityToken: string;
@@ -152,6 +154,8 @@ describe('query budgets for list endpoints', () => {
     const manyDoctor = await createDoctor('many');
     smallPatientToken = smallPatient.token;
     manyPatientToken = manyPatient.token;
+    smallPatientUserId = smallPatient.user.id;
+    manyPatientUserId = manyPatient.user.id;
     smallDoctorToken = smallDoctor.token;
     manyDoctorToken = manyDoctor.token;
     smallDoctorId = smallDoctor.profile.id;
@@ -593,6 +597,42 @@ describe('query budgets for list endpoints', () => {
     );
     expect(one.response.body.items).toHaveLength(1);
     expect(fifty.response.body.items).toHaveLength(50);
+  });
+
+  // Issue #548: the new `type` filter is applied DB-side, so it must not add
+  // a per-row query any more than the unfiltered list above does.
+  it('keeps GET /notifications?type=... constant from 1 to 50 matching notifications', async () => {
+    await prisma.notification.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        userId: manyPatientUserId,
+        type: 'booking_confirmed',
+        payload: { appointmentId: `00000000-0000-4000-8000-1${String(index).padStart(11, '0')}` },
+      })),
+    });
+    await prisma.notification.create({
+      data: {
+        userId: smallPatientUserId,
+        type: 'booking_confirmed',
+        payload: { appointmentId: '00000000-0000-4000-8000-199999999999' },
+      },
+    });
+
+    const { one, fifty } = await expectConstantBudget(
+      2,
+      (a) =>
+        a
+          .get('/notifications?limit=50&type=booking_confirmed')
+          .set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) =>
+        a
+          .get('/notifications?limit=50&type=booking_confirmed')
+          .set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
+    expect(
+      fifty.response.body.items.every((item: { type: string }) => item.type === 'booking_confirmed'),
+    ).toBe(true);
   });
 
   it('counts per request when two measured requests run concurrently', async () => {

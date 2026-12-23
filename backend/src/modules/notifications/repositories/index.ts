@@ -74,12 +74,18 @@ export function createNotification(
 
 export function listNotifications(
 	userId: string,
-	options: { unreadOnly: boolean; limit: number; cursor?: { createdAt: Date; id: string } },
+	options: {
+		unreadOnly: boolean;
+		limit: number;
+		cursor?: { createdAt: Date; id: string };
+		types?: string[];
+	},
 ) {
 	return prisma.notification.findMany({
 		where: {
 			userId,
 			...(options.unreadOnly ? { readAt: null } : {}),
+			...(options.types ? { type: { in: options.types } } : {}),
 			...(options.cursor
 				? {
 						OR: [
@@ -94,35 +100,10 @@ export function listNotifications(
 	});
 }
 
-/** Issue #448: resolves a Last-Event-ID only when it is one of the caller's
- * own notifications. Null for unknown or foreign ids. */
-export function findNotificationForUser(userId: string, id: string) {
-	return prisma.notification.findFirst({ where: { id, userId }, select: { id: true, createdAt: true } });
-}
-
-/** Issue #448: one keyset query on the existing (userId, createdAt, id)
- * index, oldest first, bounded by `take`. */
-export function listNotificationsAfter(
-	userId: string,
-	cursor: { createdAt: Date; id: string },
-	take: number,
-) {
-	return prisma.notification.findMany({
-		where: {
-			userId,
-			OR: [
-				{ createdAt: { gt: cursor.createdAt } },
-				{ createdAt: cursor.createdAt, id: { gt: cursor.id } },
-			],
-		},
-		orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-		take,
-		select: { id: true, type: true, createdAt: true },
+export function countUnread(userId: string, types?: string[]) {
+	return prisma.notification.count({
+		where: { userId, readAt: null, ...(types ? { type: { in: types } } : {}) },
 	});
-}
-
-export function countUnread(userId: string) {
-	return prisma.notification.count({ where: { userId, readAt: null } });
 }
 
 export async function markNotificationRead(userId: string, id: string) {
@@ -139,6 +120,24 @@ export function markAllNotificationsRead(userId: string) {
 		where: { userId, readAt: null },
 		data: { readAt: new Date() },
 	});
+}
+
+/** Issue #449: deletes at most `batchSize` notifications read before `cutoff`,
+ * oldest read first. Raw SQL because Prisma has no `DELETE ... LIMIT`.
+ * `NotificationDelivery` rows go with their notification through the
+ * `ON DELETE CASCADE` foreign key; the index on
+ * `NotificationDelivery.notificationId` keeps that cascade from scanning the
+ * whole table once per deleted row. */
+export function pruneReadNotifications(options: { cutoff: Date; batchSize: number }): Promise<number> {
+	return prisma.$executeRaw`
+		DELETE FROM "Notification"
+		WHERE "id" IN (
+			SELECT "id" FROM "Notification"
+			WHERE "readAt" IS NOT NULL AND "readAt" < ${options.cutoff}
+			ORDER BY "readAt" ASC
+			LIMIT ${options.batchSize}
+		)
+	`;
 }
 
 /** Issue #330: publish one cross-instance fan-out message. pg_notify takes

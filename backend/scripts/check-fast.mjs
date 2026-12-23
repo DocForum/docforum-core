@@ -35,6 +35,7 @@ const gates = [
   { name: 'Error codes and catalogue', cwd: backendDir, cmd: 'npm', args: ['run', 'errors:check'] },
   { name: 'Check notification templates for PHI', cwd: backendDir, cmd: 'npm', args: ['run', 'notifications:check'] },
   { name: 'Check .env.example documents every env var', cwd: backendDir, cmd: 'npm', args: ['run', 'check:env'] },
+  { name: 'Config reference is up to date', cwd: backendDir, cmd: 'npm', args: ['run', 'docs:config-reference:check'] },
   { name: 'Regenerate OpenAPI contract', cwd: backendDir, cmd: 'npm', args: ['run', 'openapi:generate'] },
   {
     name: 'Check OpenAPI contract is committed',

@@ -73,11 +73,17 @@ jobs:
       - name: Check .env.example documents every env var (issue #344)
         run: npm run check:env
 
+      # Issue #538: docs/configuration.md is generated from .env.example and
+      # the config sections; fails a PR that changes either without
+      # regenerating it.
+      - name: Config reference is up to date
+        run: npm run docs:config-reference:check
+
       - name: Regenerate OpenAPI contract
         run: npm run openapi:generate
 
       - name: Check OpenAPI contract is committed
-        run: git diff --exit-code -- backend/openapi.json
+        run: git diff --exit-code -- openapi.json
 
       # Issue #357: `docs/api/access-matrix.md` is generated from the routers,
       # and this fails a PR that changes a guard without regenerating it. The
@@ -139,5 +145,9 @@ jobs:
       # Static module-boundary check (issue #340)
       - name: Check module boundaries
         run: node scripts/check-module-boundaries.mjs
+
+      # Module dependency graph is up to date (issue #539)
+      - name: Module graph is up to date
+        run: npm run docs:module-graph:check
 
       - run: npm run build
