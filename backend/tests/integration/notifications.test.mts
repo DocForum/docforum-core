@@ -135,6 +135,59 @@ describe('notification inbox', () => {
     expect(after.body.count).toBe(0);
   });
 
+  it('filters the inbox and unread-count by type, rejecting unknown types with a 400 (issue #548)', async () => {
+    await notifications.markAllMyNotificationsRead(owner.id);
+    const bookingId = '00000000-0000-4000-8000-000000000201';
+    const labOrderId = '00000000-0000-4000-8000-000000000202';
+    const paymentIntentId = '00000000-0000-4000-8000-000000000203';
+    await notifications.notify(owner.id, 'booking_confirmed', { appointmentId: bookingId });
+    await notifications.notify(owner.id, 'results_available', { labOrderId });
+    await notifications.notify(owner.id, 'payment_refunded', { paymentIntentId });
+
+    // Earlier tests in this file create their own notifications for the same owner, so
+    // assertions below match on this test's own payload markers rather than raw counts.
+    const belongsToThisTest = (item: { payload?: Record<string, unknown> }) =>
+      item.payload?.appointmentId === bookingId ||
+      item.payload?.labOrderId === labOrderId ||
+      item.payload?.paymentIntentId === paymentIntentId;
+
+    const singleType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(singleType.status).toBe(200);
+    const singleTypeOwn = singleType.body.items.filter(belongsToThisTest);
+    expect(singleTypeOwn).toHaveLength(1);
+    expect(singleTypeOwn[0].type).toBe('booking_confirmed');
+
+    const multiType = await request(app)
+      .get('/notifications')
+      .query({ type: 'booking_confirmed,results_available' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(multiType.status).toBe(200);
+    expect(
+      multiType.body.items
+        .filter(belongsToThisTest)
+        .map((item: { type: string }) => item.type)
+        .sort(),
+    ).toEqual(['booking_confirmed', 'results_available']);
+
+    const unfiltered = await request(app).get('/notifications').set('Authorization', `Bearer ${owner.token}`);
+    expect(unfiltered.body.items.filter(belongsToThisTest)).toHaveLength(3);
+
+    const invalidType = await request(app)
+      .get('/notifications')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidType.status).toBe(400);
+
+    const invalidCount = await request(app)
+      .get('/notifications/unread-count')
+      .query({ type: 'not_a_real_type' })
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(invalidCount.status).toBe(400);
+  });
+
   it('sets, changes, and clears a phone number and manages SMS consent (issue #450)', async () => {
     const caller = await signup('sms-owner');
 

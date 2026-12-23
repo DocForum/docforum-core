@@ -74,12 +74,18 @@ export function createNotification(
 
 export function listNotifications(
 	userId: string,
-	options: { unreadOnly: boolean; limit: number; cursor?: { createdAt: Date; id: string } },
+	options: {
+		unreadOnly: boolean;
+		limit: number;
+		cursor?: { createdAt: Date; id: string };
+		types?: string[];
+	},
 ) {
 	return prisma.notification.findMany({
 		where: {
 			userId,
 			...(options.unreadOnly ? { readAt: null } : {}),
+			...(options.types ? { type: { in: options.types } } : {}),
 			...(options.cursor
 				? {
 						OR: [
@@ -94,8 +100,10 @@ export function listNotifications(
 	});
 }
 
-export function countUnread(userId: string) {
-	return prisma.notification.count({ where: { userId, readAt: null } });
+export function countUnread(userId: string, types?: string[]) {
+	return prisma.notification.count({
+		where: { userId, readAt: null, ...(types ? { type: { in: types } } : {}) },
+	});
 }
 
 export async function markNotificationRead(userId: string, id: string) {

@@ -3,13 +3,42 @@ import { z } from 'zod';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
 import * as notificationsService from '../services';
+import { notificationPayloadSchemas } from '../services';
 import { getNotificationRecipient, verifyAccessToken } from '../../auth/services';
 import { notificationHub, tokenExpiredFrame } from '../services/stream';
+
+// Issue #548: one value or a comma-separated list of `NotificationType`
+// keys. Unknown values are a 400 (validated against notificationPayloadSchemas,
+// not a free-standing enum), never silently dropped to an empty filter.
+const notificationTypeSchema = z.enum(
+	Object.keys(notificationPayloadSchemas) as [keyof typeof notificationPayloadSchemas, ...(keyof typeof notificationPayloadSchemas)[]],
+);
+
+const typeFilterSchema = z
+	.string()
+	.min(1)
+	.optional()
+	.transform((value, ctx) => {
+		if (value === undefined) return undefined;
+		const values = value.split(',').map((entry) => entry.trim());
+		const parsed = values.map((entry) => notificationTypeSchema.safeParse(entry));
+		const invalid = parsed.find((result) => !result.success);
+		if (invalid) {
+			ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid notification type in "${value}".` });
+			return z.NEVER;
+		}
+		return parsed.map((result) => (result as { success: true; data: keyof typeof notificationPayloadSchemas }).data);
+	});
 
 const listQuerySchema = z.object({
 	unread: z.enum(['true', 'false']).default('false'),
 	limit: z.coerce.number().int().min(1).max(100).default(50),
 	cursor: z.string().min(1).max(256).optional(),
+	type: typeFilterSchema,
+}).strict();
+
+const unreadCountQuerySchema = z.object({
+	type: typeFilterSchema,
 }).strict();
 
 function getUserId(req: Request): string {
@@ -23,12 +52,14 @@ export async function list(req: Request, res: Response) {
 		unreadOnly: query.unread === 'true',
 		limit: query.limit,
 		cursor: query.cursor,
+		types: query.type,
 	});
 	res.status(200).json(result);
 }
 
 export async function unreadCount(req: Request, res: Response) {
-	const count = await notificationsService.getUnreadCount(getUserId(req));
+	const { type } = unreadCountQuerySchema.parse(req.query);
+	const count = await notificationsService.getUnreadCount(getUserId(req), type);
 	res.status(200).json({ count });
 }
 
