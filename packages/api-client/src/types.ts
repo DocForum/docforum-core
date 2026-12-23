@@ -2468,7 +2468,20 @@ export interface paths {
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
+    schemas: {
+        Error: {
+            /** @description Stable machine-readable error code from the error catalogue. */
+            code: string;
+            /** @description Human-readable text. Clients must branch on `code`, never on this. */
+            message: string;
+            /** @description Structured, non-sensitive detail (e.g. Zod field failures). Present only on some codes. */
+            details?: {
+                [key: string]: unknown;
+            };
+            /** @description Same id as the X-Request-Id response header, or null if none was assigned. */
+            requestId: string | null;
+        };
+    };
     responses: {
         /** @description Authentication required. */
         Unauthorized: {
