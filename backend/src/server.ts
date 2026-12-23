@@ -1,6 +1,7 @@
 import { createApp } from './app';
 import { config } from './config';
 import { logger } from './logger';
+import { buildConfigSummary } from './config/config-summary';
 import { startPatientExportJobs } from './jobs/patient-exports';
 import { startEscrowEventPoller } from './jobs/escrow-events';
 import { validatePlatformSigners } from './modules/payments/services/platform-signers';
@@ -62,8 +63,13 @@ const stopNotificationFanout = startNotificationFanout();
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopFlagCacheInvalidation = startFlagCacheInvalidation();
 
-// Startup logging via the structured logger (Phase 9, issue #341)
-logger.info('backend startup starting');
+// Startup logging via the structured logger (Phase 9, issue #341). Issue
+// #540: a redacted summary of the effective configuration follows in the
+// same line's `config` field — job intervals, feature switches, storage
+// driver, payments network, CORS origins, rate-limit budgets and the like
+// as-is; anything secret-bearing (JWT/signer/provider/webhook secrets, the
+// database URL) as `"set"`/`"unset"` only (config/config-summary.ts).
+logger.info({ config: buildConfigSummary(config) }, 'backend startup starting');
 
 async function startServer() {
   await Promise.all([validatePlatformSigners(), verifyPaymentsNetwork(), validateSep10Config()]);
