@@ -82,6 +82,10 @@ model PatientExport {
   // even if the cleanup job hasn't run yet.
   expiresAt         DateTime?
   sizeBytes         Int?
+  // Issue #370: SHA-256 (lowercase hex) of the bundle bytes actually stored,
+  // computed incrementally while chunks are generated. Null for exports
+  // generated before this field existed — clients must treat null as unknown.
+  sha256            String?
   // How many chunks the published attempt wrote. A download that finds
   // fewer (cleanup ran mid-stream) aborts instead of handing out a
   // silently truncated JSON document. Null when the bundle is in object

@@ -9,6 +9,7 @@ import * as patientsRepo from '../repositories';
 import { ChunkWriter, EXPORT_SCHEMA_VERSION, ExportSectionError, writeExportBundle } from './export-bundle';
 import { listExportSections, type PatientExportSection } from './export-registry';
 import type { PatientExport, PatientExportStatus } from '@prisma/client';
+import * as auditService from '../../audit/services';
 import * as authService from '../../auth/services';
 import { getObjectStorage } from '../../../utils/object-storage';
 
@@ -81,6 +82,9 @@ export interface PatientExportView {
   generatedAt: Date | null;
   expiresAt: Date | null;
   sizeBytes: number | null;
+  /** Issue #370: lowercase hex SHA-256 of the bundle, or null when unknown
+   * (an export generated before checksums existed). */
+  sha256: string | null;
   failure: { code: string; section: string | null } | null;
   downloadUrl: string | null;
 }
@@ -105,6 +109,7 @@ function toView(record: PatientExport, now = new Date()): PatientExportView {
     generatedAt: record.generatedAt,
     expiresAt: record.expiresAt,
     sizeBytes: status === 'ready' ? record.sizeBytes : null,
+    sha256: status === 'ready' ? record.sha256 : null,
     failure: record.failureCode ? { code: record.failureCode, section: record.failedSection } : null,
     downloadUrl: status === 'ready' ? `/patients/me/export/${record.id}/download` : null,
   };
@@ -147,6 +152,8 @@ export async function getMyExport(userId: string, exportId: string): Promise<Pat
 export interface ExportDownload {
   filename: string;
   sizeBytes: number;
+  /** Issue #370: SHA-256 hex of the bytes served, or null for legacy exports. */
+  sha256: string | null;
   /** Yields the stored artifact (object-storage bundle or fallback chunks in
    * order). Throws if the artifact disappears before/during the read (cleanup
    * raced the download). */
@@ -189,6 +196,7 @@ export async function openMyExportDownload(userId: string, exportId: string): Pr
   return {
     filename: `docforum-export-${record.id}.json`,
     sizeBytes: record.sizeBytes,
+    sha256: record.sha256,
     async *chunks() {
       if (bundleObjectKey) {
         const object = await getObjectStorage().getObject(bundleObjectKey);
@@ -291,6 +299,7 @@ async function generateClaimedExport(
     generatedAt,
     expiresAt: new Date(generatedAt.getTime() + exportTtlMs()),
     sizeBytes: writer.totalBytes,
+    sha256: writer.sha256,
     chunkCount: useObjectStorage ? null : writer.chunkCount,
     bundleObjectKey: objectKey,
     bundleContentType: useObjectStorage ? EXPORT_CONTENT_TYPE : null,
@@ -471,6 +480,10 @@ export function registerRetentionHold(hold: RetentionHold): void {
   retentionHolds.set(hold.name, hold);
 }
 
+export function unregisterRetentionHold(name: string): void {
+  retentionHolds.delete(name);
+}
+
 export function listRetentionHolds(): RetentionHold[] {
   return [...retentionHolds.values()];
 }
@@ -559,6 +572,10 @@ export interface DependentView {
   guardianSince: Date;
 }
 
+export interface DependentVersionedView extends DependentView {
+  version: number;
+}
+
 function isActive(guardianship: { revokedAt: Date | null; dependentProfile: PatientProfile }, now: Date): boolean {
   const dob = guardianship.dependentProfile.dateOfBirth;
   // A dependent always has a DOB (DB CHECK); treat a missing one as inactive
@@ -573,6 +590,16 @@ function toDependentView(guardianship: { createdAt: Date; dependentProfile: Pati
     fullName: profile.fullName,
     dateOfBirth: profile.dateOfBirth!,
     guardianSince: guardianship.createdAt,
+  };
+}
+
+function toDependentVersionedView(guardianship: {
+  createdAt: Date;
+  dependentProfile: PatientProfile;
+}): DependentVersionedView {
+  return {
+    ...toDependentView(guardianship),
+    version: guardianship.dependentProfile.version,
   };
 }
 
@@ -608,10 +635,139 @@ export async function createMyDependent(
 
 /** The caller's dependents they can currently act for: not revoked and still
  * under the age of majority. Never anyone else's. */
-export async function listMyDependents(guardianUserId: string, now = new Date()): Promise<DependentView[]> {
+export async function listMyDependents(guardianUserId: string, now = new Date()): Promise<DependentVersionedView[]> {
   await getMyPatientProfile(guardianUserId); // 404 for a deleted account (issue #41), like every patient route
   const guardianships = await patientsRepo.findUnrevokedGuardianshipsForGuardian(guardianUserId);
-  return guardianships.filter((g) => isActive(g, now)).map(toDependentView);
+  return guardianships.filter((g) => isActive(g, now)).map(toDependentVersionedView);
+}
+
+/** Resolves an active guardianship for a dependent profile owned by `guardianUserId`. */
+async function requireActiveGuardianship(guardianUserId: string, patientProfileId: string, now: Date) {
+  await getMyPatientProfile(guardianUserId);
+  const guardianship = await patientsRepo.findGuardianship(guardianUserId, patientProfileId);
+  if (!guardianship) throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+  if (!isActive(guardianship, now)) {
+    throw new HttpError(
+      'GUARDIANSHIP_INACTIVE',
+      'Your guardianship of this patient has ended, so you can no longer act for them.',
+    );
+  }
+  return guardianship;
+}
+
+/**
+ * Updates a dependent's name and/or date of birth under If-Match optimistic
+ * concurrency (issue #498). Refuses ended guardianships and refuses a DOB
+ * that would make the dependent already of age (never silently ends the
+ * guardianship). Records an AuditEvent in the same transaction without old
+ * or new field values in metadata.
+ */
+export async function updateMyDependent(
+  actor: auditService.AuditActor,
+  patientProfileId: string,
+  version: number,
+  input: { fullName?: string; dateOfBirth?: Date },
+  now = new Date(),
+): Promise<DependentVersionedView> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const guardianship = await requireActiveGuardianship(actor.userId, patientProfileId, now);
+
+  if (input.dateOfBirth !== undefined) {
+    if (input.dateOfBirth.getTime() > now.getTime()) {
+      throw new HttpError('INVALID_DATE_OF_BIRTH', 'dateOfBirth cannot be in the future.');
+    }
+    if (!isMinor(input.dateOfBirth, config.patients.ageOfMajorityYears, now)) {
+      throw new HttpError(
+        'DEPENDENT_NOT_A_MINOR',
+        `A dependent must be under ${config.patients.ageOfMajorityYears}. An adult needs their own account.`,
+      );
+    }
+  }
+
+  const fieldsChanged = Object.entries(input)
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key)
+    .sort()
+    .join(',');
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const profile = await patientsRepo.updateDependentProfile(tx, patientProfileId, version, input);
+    if (!profile) return null;
+
+    await auditService.record(tx, actor, {
+      entityType: 'PatientProfile',
+      entityId: profile.id,
+      action: 'dependent.updated',
+      fromState: String(version),
+      toState: String(profile.version),
+      metadata: { fieldsChanged },
+    });
+    return profile;
+  });
+
+  if (!updated) throw versionConflict();
+  return toDependentVersionedView({ createdAt: guardianship.createdAt, dependentProfile: updated });
+}
+
+/**
+ * Deletes an empty dependent profile and its guardianship in one transaction
+ * when no retention hold reports records (issue #499). A RESTRICT FK refusal
+ * during the delete surfaces as the same 409 DEPENDENT_HAS_RECORDS.
+ */
+export async function deleteMyDependent(
+  actor: auditService.AuditActor,
+  patientProfileId: string,
+  now = new Date(),
+): Promise<void> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const guardianship = await requireActiveGuardianship(actor.userId, patientProfileId, now);
+
+  const holds = listRetentionHolds();
+  if (holds.length === 0) {
+    throw new Error('No retention holds registered — refusing to delete dependent.');
+  }
+
+  const held = await Promise.all(holds.map((hold) => hold.holds(patientProfileId)));
+  if (held.some(Boolean)) {
+    throw new HttpError(
+      'DEPENDENT_HAS_RECORDS',
+      'This dependent cannot be removed because records already exist for them.',
+    );
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const removedGuardianship = await patientsRepo.deleteGuardianship(
+        tx,
+        guardianship.id,
+        actor.userId!,
+        patientProfileId,
+      );
+      if (!removedGuardianship) {
+        throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+      }
+      const removedProfile = await patientsRepo.deleteDependentProfile(tx, patientProfileId);
+      if (!removedProfile) {
+        throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+      }
+      await auditService.record(tx, actor, {
+        entityType: 'PatientProfile',
+        entityId: patientProfileId,
+        action: 'dependent.deleted',
+        fromState: 'active',
+        toState: 'deleted',
+        metadata: { guardianshipId: guardianship.id },
+      });
+    });
+  } catch (err) {
+    if (isForeignKeyRefusal(err)) {
+      throw new HttpError(
+        'DEPENDENT_HAS_RECORDS',
+        'This dependent cannot be removed because records already exist for them.',
+      );
+    }
+    throw err;
+  }
 }
 
 /**
