@@ -18,5 +18,25 @@ message or event payload. Admins can inspect bounded dead-letter metadata at
 `GET /admin/outbox/dead-letters`; payloads are never returned by that endpoint.
 
 Register handlers before dispatch starts. Producers may publish only event
-types and payloads in `eventPayloadSchemas`; add a schema and handler when adding
-a new event.
+types and payloads in `eventPayloadSchemas`.
+
+When a dead letter needs action, follow the
+[outbox dead-letter runbook](../../../docs/runbooks/outbox-dead-letters.md).
+
+## Event catalogue
+
+**Rule for new events:** a new event type needs a payload schema in
+`eventPayloadSchemas` (`index.ts`), a handler registered in
+`registerDomainEventHandlers` (`handlers.ts`), and a row in this table, all in
+the same PR; `tests/unit/events-readme.test.ts` fails when a schema has no row.
+
+Payload columns list field names only. "Producer" is the module and the
+function that calls `publish()` inside its own transaction.
+
+| Event type | Producer | Payload fields | Handler and what it does | Idempotent, and how |
+|---|---|---|---|---|
+| `appointment.booked` | appointments: `bookSlot`, `bookForReferral`, `bookForFollowUp` (`modules/appointments/services/index.ts`) | `appointmentId`, `patientUserId` | `notificationsService.notify(patientUserId, 'booking_confirmed', { appointmentId })`: an in-app notification, real-time fan-out and any registered channel adapters. | Yes. The event id is passed as `Notification.sourceEventId`, which is unique; a redelivery finds the existing notification and skips fan-out and the channel adapters. |
+| `consultation.message.created` | consultations: `postMessage` (`modules/consultations/services/messages.ts`) | `consultationId`, `messageId`, `senderUserId`, `recipientUserId` (null for a dependent profile) | **None registered.** The dispatcher dead-letters the event on its first claim with `lastError: 'NO_HANDLER'`, so today every posted message adds one dead letter. The row exists as the Phase 6 notification hook point. | Not applicable: nothing runs. |
+| `order.fulfilled` | prescriptions: `applyFulfillmentStatus` (`modules/prescriptions/services/index.ts`); lab-orders: `applyFulfillmentStatus` (`modules/lab-orders/services/index.ts`). Published only when the conditional status UPDATE changed the order. | `orderType` (`prescription` or `lab_order`), `orderId` | `paymentsService.releaseEscrowForFulfilledOrder`: SDK `release` on the order's escrow, then `escrowed -> released` with a `payment_intent.released` audit row (`settlementSource: automatic`). Holds (throws, so the outbox retries) while the facility payee link is not yet effective (issue #328). **Moves money.** | Locally, yes: it does nothing unless the intent is `escrowed`, and the status write is a conditional UPDATE, so a duplicate delivery or a release/refund race commits at most once. An SDK `NotFunded` answer moves the intent to `failed` instead of retrying. The chain call happens before the local write, so a crash between the two leaves the intent `escrowed` and the redelivery calls the contract again; check the chain before retrying (see the runbook). |
+| `order.rejected` | pharmacy-orders: `updateFulfillmentItem`, `updateFulfillmentRecord` (`modules/pharmacy-orders/services/index.ts`). Published only when no fulfillment record is open and nothing was dispensed. | `orderType`, `orderId` | `paymentsService.refundEscrowForUnfulfilledOrder`: SDK `refund`, then `escrowed -> refunded` with a `payment_intent.refunded` audit row and a best-effort `payment_refunded` notification. **Moves money.** | As for `order.fulfilled`. The refund notification is sent without a `sourceEventId`, but only after the conditional write succeeds, so a duplicate delivery that finds the intent already `refunded` sends nothing. |
+| `order.expired` | lab-orders: `expireLabOrder` (`modules/lab-orders/services/index.ts`), called by `jobs/lab-order-expiry.ts`. Published only when the `issued -> expired` UPDATE changed the row. | `orderType`, `orderId` | Same handler as `order.rejected`: refund the escrow. **Moves money.** | As for `order.rejected`. |

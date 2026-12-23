@@ -292,6 +292,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `PRESCRIPTION_DUPLICATE_DRUG` | 400 | The same drug appears more than once in one prescription, whatever its dosage. | List each drug once. A correction is a new prescription with supersedesPrescriptionId. |
 | `PRESCRIPTION_EMPTY` | 400 | Fulfillment was requested for a prescription with no items. | Issue the prescription with at least one item. |
 | `PRESCRIPTION_NOT_FOUND` | 404 | No prescription matches the identifier. | Check the prescription id. |
 
