@@ -16,6 +16,7 @@ import { startConsultationSignOffJob } from './jobs/consultation-sign-off';
 import { startAuthTokenPruneJob } from './jobs/auth-token-prune';
 import { startLabOrderExpiryJob } from './jobs/lab-order-expiry';
 import { startRetentionPruneJob } from './jobs/retention-prunes';
+import { startNotificationPruneJob } from './jobs/notification-prune';
 import { prisma } from './db/prisma-client';
 import { startNotificationFanout } from './modules/notifications/services';
 import { startFlagCacheInvalidation } from './modules/flags/services';
@@ -51,6 +52,9 @@ const stopAuthTokenPrune = startAuthTokenPruneJob();
 const stopRetentionPrunes = startRetentionPruneJob();
 // Lab-order expiry sweep (issue #453).
 const stopLabOrderExpiry = startLabOrderExpiryJob();
+// Notifications read more than NOTIFICATION_RETENTION_DAYS ago, in bounded
+// batches (Phase 6, issue #449). Unread ones are kept.
+const stopNotificationPrune = startNotificationPruneJob();
 // Cross-instance real-time notification fan-out (Phase 6, issue #330): a
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopNotificationFanout = startNotificationFanout();
@@ -98,6 +102,7 @@ async function shutdown(signal: string) {
   stopFollowUpExpiry();
   stopConsultationSignOff();
   stopAuthTokenPrune();
+  stopNotificationPrune();
   await stopNotificationFanout();
   await stopFlagCacheInvalidation();
   // Give the load balancer time to observe the not-ready answer before the

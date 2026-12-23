@@ -122,6 +122,24 @@ export function markAllNotificationsRead(userId: string) {
 	});
 }
 
+/** Issue #449: deletes at most `batchSize` notifications read before `cutoff`,
+ * oldest read first. Raw SQL because Prisma has no `DELETE ... LIMIT`.
+ * `NotificationDelivery` rows go with their notification through the
+ * `ON DELETE CASCADE` foreign key; the index on
+ * `NotificationDelivery.notificationId` keeps that cascade from scanning the
+ * whole table once per deleted row. */
+export function pruneReadNotifications(options: { cutoff: Date; batchSize: number }): Promise<number> {
+	return prisma.$executeRaw`
+		DELETE FROM "Notification"
+		WHERE "id" IN (
+			SELECT "id" FROM "Notification"
+			WHERE "readAt" IS NOT NULL AND "readAt" < ${options.cutoff}
+			ORDER BY "readAt" ASC
+			LIMIT ${options.batchSize}
+		)
+	`;
+}
+
 /** Issue #330: publish one cross-instance fan-out message. pg_notify takes
  * the channel as a parameter, so neither value is ever spliced into SQL.
  * Runs on the shared pool (it is a one-shot statement); only LISTEN needs
