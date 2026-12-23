@@ -24,16 +24,7 @@ export const eventPayloadSchemas = {
 	'order.fulfilled': orderPayload,
 	'order.rejected': orderPayload,
 	'order.expired': orderPayload,
-	// Issue #444: a prescription or lab order (including a correction) was
-	// issued. `patientUserId` is null for a dependent profile with no login.
-	'order.issued': z
-		.object({ orderType: z.enum(['prescription', 'lab_order']), orderId: uuid, patientUserId: uuid.nullable() })
-		.strict(),
-	// Issue #443: the patient accepted or declined a referral; the referring
-	// doctor is told through `referral_updated`. No decline reason in payload.
-	'referral.responded': z
-		.object({ referralId: uuid, referringDoctorUserId: uuid, outcome: z.enum(['accepted', 'declined']) })
-		.strict(),
+	'order.expiry_reminder': orderPayload,
 } as const;
 
 export type DomainEventType = keyof typeof eventPayloadSchemas;

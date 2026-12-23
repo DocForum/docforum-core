@@ -49,7 +49,6 @@
     "@opentelemetry/sdk-node": "^0.303.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
-    "@sendgrid/mail": "^8.1.6",
     "@stellar/stellar-sdk": "^16.0.1",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.2",
