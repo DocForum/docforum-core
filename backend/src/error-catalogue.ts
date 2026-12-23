@@ -685,6 +685,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'The guardianship was revoked or the dependent reached the age of majority.',
     guidance: 'Stop acting for this patient; an adult must use their own account.',
   },
+  DEPENDENT_HAS_RECORDS: {
+    status: 409,
+    module: 'patients',
+    message: 'This dependent cannot be removed because records already exist for them.',
+    meaning: 'A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent.',
+    guidance: 'Keep the dependent profile; profiles with records cannot be deleted.',
+  },
   EXPORT_NOT_FOUND: {
     status: 404,
     module: 'patients',

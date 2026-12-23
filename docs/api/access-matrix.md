@@ -165,6 +165,7 @@ Every route also passes the application middleware, in order:
 | `GET /consultations/mine` | `patient` | `authenticate` | — | — | — |
 | `GET /consultations/doctor` | `doctor` | `authenticate` | yes | — | — |
 | `POST /consultations` | `doctor` | `authenticate` | yes | — | — |
+| `GET /consultations/attachments/quota` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `GET /consultations/:consultationId` | _none_ | `authenticate` | — | — | — |
 | `GET /consultations/messages/attachments/:attachmentId/download-url` | _none_ | `authenticate` | — | — | — |
 | `GET /consultations/messages/attachments/:attachmentId/file` | _none_ | — | — | — | — |
@@ -299,6 +300,8 @@ Every route also passes the application middleware, in order:
 | `DELETE /patients/me` | `patient` | `authenticate` | — | — | — |
 | `POST /patients/me/dependents` | `patient` | `authenticate` | yes | — | — |
 | `GET /patients/me/dependents` | `patient` | `authenticate` | — | — | — |
+| `PATCH /patients/me/dependents/:patientProfileId` | `patient` | `authenticate` | — | — | `(anonymous)`, `requireIfMatch` |
+| `DELETE /patients/me/dependents/:patientProfileId` | `patient` | `authenticate` | — | — | `(anonymous)` |
 
 ## `/payments`
 
