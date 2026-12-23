@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from '../config';
 import { prisma } from '../db/prisma-client';
 import { getNotificationFanoutState, type FanoutState } from '../modules/notifications/services';
+import { probeObjectStorage } from '../utils/object-storage';
 import { isShuttingDown } from './shutdown';
 
 export type ReadinessResult = {
@@ -12,6 +13,10 @@ export type ReadinessResult = {
     database: 'ok' | 'failed';
     migrations: 'ok' | 'pending' | 'failed';
     payments: 'disabled' | 'reachable' | 'unavailable';
+    // Issue #367: the S3 bucket lab results depend on, probed with a cheap
+    // HEAD. Reported, never gating — like payments, a storage outage must
+    // stay visible without pulling the whole API out of service.
+    objectStorage: 'disabled' | 'reachable' | 'unavailable';
     // Issue #330: the real-time fan-out listener. Reported, never gating:
     // real-time is best-effort (clients resync over HTTP), so a listener
     // that is reconnecting must not pull the whole instance out of service.
@@ -27,6 +32,7 @@ export type ReadinessChecks = {
   database: () => Promise<void>;
   migrations: () => Promise<void>;
   payments: () => Promise<'disabled' | 'reachable' | 'unavailable'>;
+  objectStorage: () => Promise<'disabled' | 'reachable' | 'unavailable'>;
   notifications: () => FanoutState;
 };
 
@@ -89,6 +95,7 @@ const defaultChecks: ReadinessChecks = {
       clearTimeout(timeout);
     }
   },
+  objectStorage: () => probeObjectStorage(),
   notifications: getNotificationFanoutState,
 };
 
@@ -102,11 +109,12 @@ export function createReadinessChecker(checks: ReadinessChecks, cacheMs = CACHE_
     if (!drainingAtStart && inFlight) return inFlight;
 
     const pending: Promise<ReadinessResult> = (async () => {
-      const [configuration, database, migrations, payments] = await Promise.all([
+      const [configuration, database, migrations, payments, objectStorage] = await Promise.all([
         checks.configuration().then(() => 'ok' as const, () => 'failed' as const),
         checks.database().then(() => 'ok' as const, () => 'failed' as const),
         checks.migrations().then(() => 'ok' as const, () => 'pending' as const),
         checks.payments(),
+        checks.objectStorage(),
       ]);
       const shutdown = isShuttingDown() ? ('draining' as const) : ('ok' as const);
       const ready =
@@ -118,6 +126,7 @@ export function createReadinessChecker(checks: ReadinessChecks, cacheMs = CACHE_
           database,
           migrations,
           payments,
+          objectStorage,
           notifications: checks.notifications(),
           shutdown,
         },
