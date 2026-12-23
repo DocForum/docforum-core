@@ -136,6 +136,7 @@ Every route also passes the application middleware, in order:
 | `POST /auth/password-reset/request` | _none_ | — | — | — | — |
 | `POST /auth/password-reset/confirm` | _none_ | — | — | — | — |
 | `POST /auth/password` | _none_ | `authenticate` | — | — | `(anonymous)` |
+| `PATCH /auth/me/locale` | _none_ | `authenticate` | — | — | `(anonymous)` |
 | `GET /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions` | _none_ | `authenticate` | — | — | — |
 | `DELETE /auth/sessions/:id` | _none_ | `authenticate` | — | — | — |

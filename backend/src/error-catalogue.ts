@@ -397,6 +397,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'An email-change request named the current address.',
     guidance: 'Send a different address.',
   },
+  UNSUPPORTED_LOCALE: {
+    status: 400,
+    module: 'auth',
+    message: 'That language is not supported. Supported languages are English and French.',
+    meaning: 'The requested preferred language is not in the supported list (en, fr).',
+    guidance: 'Send one of the supported locale values; the list comes from the i18n module.',
+  },
   INVALID_TOKEN: {
     status: 400,
     module: 'auth',

@@ -1,5 +1,6 @@
 {
   "errors.EMAIL_NOT_VERIFIED": "Vérifiez votre adresse e-mail avant de continuer.",
+  "errors.UNSUPPORTED_LOCALE": "Cette langue n'est pas prise en charge. Les langues prises en charge sont l'anglais et le français.",
   "errors.DUPLICATE_RECORD": "Un enregistrement avec cette valeur existe déjà.",
   "errors.INVALID_REFERENCE": "La demande fait référence à un enregistrement qui n'existe pas ou qui est encore utilisé.",
   "errors.NOT_FOUND": "Enregistrement introuvable.",

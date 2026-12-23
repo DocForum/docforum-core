@@ -1,5 +1,6 @@
 {
   "errors.EMAIL_NOT_VERIFIED": "Verify your email address before continuing.",
+  "errors.UNSUPPORTED_LOCALE": "That language is not supported. Supported languages are English and French.",
   "errors.DUPLICATE_RECORD": "A record with this value already exists.",
   "errors.INVALID_REFERENCE": "The request refers to a record that does not exist or is still in use.",
   "errors.NOT_FOUND": "Record not found.",
