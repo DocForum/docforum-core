@@ -88,7 +88,9 @@ describe('Prisma error mapping against a real database', () => {
   ])('%s answers %i with a coded generic message', async (route, status, code, message) => {
     const res = await request(app).post(route);
     expect(res.status).toBe(status);
-    expect(res.body).toEqual({ code, message });
+    // This minimal test app has no request-id middleware registered, so
+    // req.requestId is never set here — null is the correct, honest value.
+    expect(res.body).toEqual({ code, message, requestId: null });
     expect(res.text).not.toMatch(LEAKS);
   });
 

@@ -1,6 +1,38 @@
 import { z } from 'zod';
 import { openingHoursSchema } from './opening-hours';
 import { timeZoneSchema } from '../../utils/time-zones';
+import { normalizedPhone } from '../../config/sections/notifications';
+
+/** E.164: a leading `+`, no leading 0, 1-15 digits total (issue #522).
+ * Input is normalised (spaces/dashes/parens stripped, "00" prefix → "+")
+ * with the same helper the notifications module uses, before the shape is
+ * checked, so "+234 801 234 5678" and "+2348012345678" are equally valid. */
+export const contactPhoneSchema = z
+  .string()
+  .trim()
+  .transform((value) => normalizedPhone(value))
+  .refine((value) => /^\+[1-9]\d{1,14}$/.test(value), 'contactPhone must be a valid E.164 number, e.g. "+2348012345678".');
+
+/** Tri-state accessibility flag (issue #521): `true`/`false`/`null`
+ * ("unknown"). `undefined` in the update body means "leave unchanged" —
+ * `facilityUpdateSchema.strict()` already treats any key not listed as a
+ * validation error, so this schema only has to describe the three states
+ * a present key can take. */
+const accessibilityFlagSchema = z.boolean().nullable();
+
+/** Closed vocabulary for `?accessible=` (issue #521) — one query param can
+ * ask for more than one attribute, comma-separated; each must be a known key. */
+export const ACCESSIBILITY_FILTER_KEYS = ['stepFree', 'accessibleToilet', 'accessibleParking', 'hearingLoop'] as const;
+export type AccessibilityFilterKey = (typeof ACCESSIBILITY_FILTER_KEYS)[number];
+
+export const accessibleFilterSchema = z
+  .string()
+  .min(1)
+  .transform((value) => value.split(',').map((part) => part.trim()))
+  .refine(
+    (parts) => parts.every((part): part is AccessibilityFilterKey => (ACCESSIBILITY_FILTER_KEYS as readonly string[]).includes(part)),
+    { message: `accessible must be one or more of: ${ACCESSIBILITY_FILTER_KEYS.join(', ')}.` },
+  );
 
 /** Coordinate bounds shared by the `near` parser and the facility profile
  * update (issue #319), so a facility can't store a point search rejects. */
@@ -71,6 +103,10 @@ export const eligibleFacilitiesQuerySchema = z
       .enum(['true', 'false'])
       .transform((value) => value === 'true')
       .optional(),
+    // Issue #521: `?accessible=stepFree` (or a comma-separated list) keeps
+    // only facilities where every named attribute is explicitly `true` —
+    // `null` ("unknown") and `false` are both excluded, never defaulted in.
+    accessible: accessibleFilterSchema.optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
     q: z.string().trim().min(2).max(100).optional(),
     sort: z.enum(['distance', 'price']).optional(),
@@ -116,6 +152,14 @@ export const facilityUpdateSchema = z
     // they are interpreted in. Null clears either value.
     openingHours: openingHoursSchema.nullable().optional(),
     timeZone: timeZoneSchema.nullable().optional(),
+    // Issue #522: clearing is `null`; omitting the key leaves it unchanged.
+    contactPhone: contactPhoneSchema.nullable().optional(),
+    // Issue #521: each flag independently settable/clearable; omitting a
+    // key leaves it unchanged, `null` sets it back to "unknown".
+    stepFreeAccess: accessibilityFlagSchema.optional(),
+    accessibleToilet: accessibilityFlagSchema.optional(),
+    accessibleParking: accessibilityFlagSchema.optional(),
+    hearingLoop: accessibilityFlagSchema.optional(),
   })
   .strict()
   .refine((data) => Object.values(data).some((v) => v !== undefined), {
@@ -148,6 +192,9 @@ export const createFacilitySchema = z.object({
   name: z.string().trim().min(1).max(200),
   type: z.enum(['lab', 'pharmacy']),
   capabilities: z.array(facilityCapabilitySchema).min(1).max(20),
+  // Issue #522: optional at creation; the facility can set/change it later
+  // through PATCH /facilities/me.
+  contactPhone: contactPhoneSchema.optional(),
 }).strict();
 
 export const addCapabilitySchema = facilityCapabilitySchema;

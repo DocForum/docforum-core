@@ -121,6 +121,11 @@ export function updateFacilityProfile(
     longitude?: number;
     openingHours?: OpeningHours | null;
     timeZone?: string | null;
+    contactPhone?: string | null;
+    stepFreeAccess?: boolean | null;
+    accessibleToilet?: boolean | null;
+    accessibleParking?: boolean | null;
+    hearingLoop?: boolean | null;
   },
   db: Db = prisma,
 ) {
@@ -141,6 +146,11 @@ export function updateFacilityProfile(
             }
           : {}),
         ...(data.timeZone !== undefined ? { timeZone: data.timeZone } : {}),
+        ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone } : {}),
+        ...(data.stepFreeAccess !== undefined ? { stepFreeAccess: data.stepFreeAccess } : {}),
+        ...(data.accessibleToilet !== undefined ? { accessibleToilet: data.accessibleToilet } : {}),
+        ...(data.accessibleParking !== undefined ? { accessibleParking: data.accessibleParking } : {}),
+        ...(data.hearingLoop !== undefined ? { hearingLoop: data.hearingLoop } : {}),
         version: { increment: 1 },
       },
     })
@@ -180,6 +190,11 @@ export interface EligibleFacilityRow {
   distanceKm: number | null;
   openingHours: unknown;
   timeZone: string | null;
+  contactPhone: string | null;
+  stepFreeAccess: boolean | null;
+  accessibleToilet: boolean | null;
+  accessibleParking: boolean | null;
+  hearingLoop: boolean | null;
   /** Populated only when `filters.price` is set (sort=price, issue #523) —
    * the price resolved in the same query, used both to order and to avoid a
    * second round trip for the rows this query already priced. */
@@ -214,6 +229,9 @@ export interface EligibleFacilityFilters {
    * pair (prices in different assets aren't comparable) resolved in the same
    * query so `limit` returns the cheapest N, not the nearest N re-sorted. */
   price?: { catalogItemCode: string; asset: string; at: Date };
+  /** Issue #521: require each of these accessibility columns to be exactly
+   * `true` — `null` ("unknown") and `false` both fail the filter. */
+  accessible?: ('stepFreeAccess' | 'accessibleToilet' | 'accessibleParking' | 'hearingLoop')[];
 }
 
 /** Escapes `\`, `%` and `_` so a caller-supplied substring is matched
@@ -309,6 +327,17 @@ export function listEligibleFacilityProfiles(
   // then id, so the order is fully deterministic for pagination/limit.
   const priceOrderBy = Prisma.sql`("priceAmount" IS NULL OR "priceRetired") ASC, "priceAmount" ASC, "distanceKm" ASC NULLS LAST, "id" ASC`;
 
+  // Issue #521: each requested attribute must be exactly TRUE — a plain
+  // column reference, not `IS NOT DISTINCT FROM`, so NULL ("unknown") and
+  // FALSE both fail to match, same as the Postgres boolean column semantics
+  // already in use elsewhere in this query.
+  const accessibleFilter = (filters.accessible ?? []).length === 0
+    ? Prisma.empty
+    : Prisma.join(
+        (filters.accessible ?? []).map((column) => Prisma.sql`AND fp.${Prisma.raw(`"${column}"`)} = TRUE`),
+        ' ',
+      );
+
   if (!filters.near) {
     const orderBy = price === undefined ? Prisma.sql`"name" ASC` : priceOrderBy;
     // Wrapped in a CTE (not a plain SELECT ... ORDER BY) on purpose: Postgres
@@ -325,12 +354,15 @@ export function listEligibleFacilityProfiles(
         SELECT
           fp."id", fp."name", fp."type"::text AS "type", fp."address",
           NULL::float8 AS "distanceKm", fp."openingHours", fp."timeZone",
+          fp."contactPhone", fp."stepFreeAccess", fp."accessibleToilet",
+          fp."accessibleParking", fp."hearingLoop",
           ${priceSelect}
         FROM "FacilityProfile" fp
         JOIN "User" u ON u."id" = fp."userId"
         ${priceJoin}
         WHERE u."deactivatedAt" IS NULL
           AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+          ${accessibleFilter}
       )
       SELECT * FROM qualified
       ORDER BY ${orderBy}
@@ -383,13 +415,15 @@ export function listEligibleFacilityProfiles(
               * power(sin(radians(fp."longitude" - ${lng}::float8) / 2), 2)
           )))
         END AS "distanceKm",
-        fp."openingHours", fp."timeZone",
+        fp."openingHours", fp."timeZone", fp."contactPhone", fp."stepFreeAccess",
+        fp."accessibleToilet", fp."accessibleParking", fp."hearingLoop",
         ${priceSelect}
       FROM "FacilityProfile" fp
       JOIN "User" u ON u."id" = fp."userId"
       ${priceJoin}
       WHERE u."deactivatedAt" IS NULL
         AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+        ${accessibleFilter}
       ${boxFilter}
     )
     SELECT * FROM scored
@@ -472,7 +506,7 @@ export function createFacilityUser(
 
 export function createFacilityProfile(
   db: Db,
-  data: { userId: string; name: string; type: FacilityType },
+  data: { userId: string; name: string; type: FacilityType; contactPhone?: string },
 ) {
   return db.facilityProfile.create({ data });
 }

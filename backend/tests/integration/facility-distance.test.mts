@@ -163,13 +163,18 @@ describe('distance-sorted eligible facilities (issue #74)', () => {
     // fields at all.
     for (const row of rows) {
       expect(Object.keys(row).sort()).toEqual([
+        'accessibleParking',
+        'accessibleToilet',
         'address',
+        'contactPhone',
         'distanceKm',
         'facilityId',
+        'hearingLoop',
         'name',
         'openingHours',
         'price',
         'priceOnRequest',
+        'stepFreeAccess',
         'timeZone',
         'type',
       ]);
@@ -201,6 +206,34 @@ describe('distance-sorted eligible facilities (issue #74)', () => {
     const types = new Set(rows.map((row) => row.type));
     expect([...types]).toEqual(['lab']);
     expect(rows.every((row) => row.distanceKm === null)).toBe(true);
+  });
+
+  // Issue #521: `?accessible=stepFree` keeps only facilities with that
+  // attribute explicitly true — unknown (the default for every seeded
+  // facility here) and false both fail the filter, never defaulted in.
+  it('filters eligible facilities by accessible=stepFree', async () => {
+    const mid = await prisma.facilityProfile.findFirstOrThrow({ where: { name: { startsWith: 'Mid Pharmacy' } } });
+    await prisma.facilityProfile.update({ where: { id: mid.id }, data: { stepFreeAccess: true } });
+    const far = await prisma.facilityProfile.findFirstOrThrow({ where: { name: { startsWith: 'Far Pharmacy' } } });
+    await prisma.facilityProfile.update({ where: { id: far.id }, data: { stepFreeAccess: false } });
+
+    const res = await request(app)
+      .get('/facilities/eligible?capabilityType=medication_dispense&accessible=stepFree')
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(200);
+    const names = (res.body.facilities as { name: string; stepFreeAccess: boolean | null }[]).map((row) => row.name);
+    expect(names.some((name) => name.startsWith('Mid Pharmacy'))).toBe(true);
+    expect(names.some((name) => name.startsWith('Far Pharmacy'))).toBe(false);
+    // No Location Pharmacy is left at its default (unknown/null) — also excluded.
+    expect(names.some((name) => name.startsWith('No Location Pharmacy'))).toBe(false);
+    for (const row of res.body.facilities) expect(row.stepFreeAccess).toBe(true);
+  });
+
+  it('rejects an unknown accessible filter key', async () => {
+    const res = await request(app)
+      .get('/facilities/eligible?capabilityType=medication_dispense&accessible=wheelchairFriendly')
+      .set('Authorization', `Bearer ${patientToken}`);
+    expect(res.status).toBe(400);
   });
 
   it('validates the query contract', async () => {

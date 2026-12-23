@@ -32,11 +32,24 @@ import {
 } from '../pricing';
 import { parseStroopsAmount } from '../../../utils/stroops';
 import { isOpenAt, parseOpeningHours, type OpeningHours } from '../opening-hours';
+import type { AccessibilityFilterKey } from '../validation';
+import type { EligibleFacilityFilters } from '../repositories';
 import type { CapabilityType, FacilityType } from '@prisma/client';
 import type { ListAdminFacilitiesQuery } from '../validation';
 
 const MAX_CATALOG_ITEM_CODE_LENGTH = 100;
 const MAX_ASSET_ID_LENGTH = 120;
+
+/** `?accessible=` query keys → the FacilityProfile columns they name
+ * (issue #521). Kept as a map, not a 1:1 rename, so the public query
+ * vocabulary and the schema's column names can diverge later without
+ * one drifting silently from the other. */
+const ACCESSIBILITY_FILTER_TO_COLUMN: Record<AccessibilityFilterKey, NonNullable<EligibleFacilityFilters['accessible']>[number]> = {
+  stepFree: 'stepFreeAccess',
+  accessibleToilet: 'accessibleToilet',
+  accessibleParking: 'accessibleParking',
+  hearingLoop: 'hearingLoop',
+};
 const MAX_CAPABILITY_DETAIL_LENGTH = 100;
 /** Mirrors auth signup's minimum — an admin-set initial password must not
  * be weaker than a self-chosen one. */
@@ -115,6 +128,11 @@ export async function updateOwnFacilityProfile(
     longitude?: number;
     openingHours?: OpeningHours | null;
     timeZone?: string | null;
+    contactPhone?: string | null;
+    stepFreeAccess?: boolean | null;
+    accessibleToilet?: boolean | null;
+    accessibleParking?: boolean | null;
+    hearingLoop?: boolean | null;
   },
 ) {
   if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
@@ -530,6 +548,14 @@ export interface EligibleFacility {
   openingHours: OpeningHours | null;
   /** IANA time zone used to evaluate openingHours, or null when unset. */
   timeZone: string | null;
+  /** The facility's public business phone, or null when not set (issue #522). */
+  contactPhone: string | null;
+  /** Accessibility attributes (issue #521) — each true, false, or null
+   * ("unknown"; never defaulted to false). */
+  stepFreeAccess: boolean | null;
+  accessibleToilet: boolean | null;
+  accessibleParking: boolean | null;
+  hearingLoop: boolean | null;
 }
 
 /**
@@ -652,6 +678,7 @@ export async function listEligibleFacilities(input: {
    * and sorts ascending, price-on-request last, ties broken by distance
    * then id, with the ordering and the `limit` both applied in the DB. */
   sort?: 'distance' | 'price';
+  accessible?: AccessibilityFilterKey[];
 }): Promise<EligibleFacility[]> {
   const at = input.at ?? new Date();
   const limit = input.limit ?? DEFAULT_LIMIT;
@@ -684,6 +711,7 @@ export async function listEligibleFacilities(input: {
     // open row later. Normal queries keep the SQL limit (and, for sort=price,
     // the SQL ORDER BY — the cheapest N, not the nearest N re-sorted).
     limit: input.openNow ? undefined : limit,
+    accessible: (input.accessible ?? []).map((key) => ACCESSIBILITY_FILTER_TO_COLUMN[key]),
   });
 
   const located = facilities.map((facility) => ({
@@ -696,6 +724,11 @@ export async function listEligibleFacilities(input: {
     priceOnRequest: true,
     openingHours: parseOpeningHours(facility.openingHours),
     timeZone: facility.timeZone,
+    contactPhone: facility.contactPhone,
+    stepFreeAccess: facility.stepFreeAccess,
+    accessibleToilet: facility.accessibleToilet,
+    accessibleParking: facility.accessibleParking,
+    hearingLoop: facility.hearingLoop,
     // Only set when sort=price — the repo already resolved this facility's
     // price in the same query; carried through so it doesn't need a second
     // round trip below.
@@ -791,6 +824,9 @@ export interface CreateFacilityInput {
   name: string;
   type: FacilityType;
   capabilities: FacilityCapabilityInput[];
+  /** Issue #522: optional at creation (already validated/normalised to
+   * E.164 by the route's Zod schema). */
+  contactPhone?: string;
 }
 
 export interface CreatedFacility {
@@ -800,6 +836,7 @@ export interface CreatedFacility {
   type: FacilityType;
   capabilities: { id: string; capabilityType: CapabilityType; detail: string | null }[];
   createdAt: Date;
+  contactPhone: string | null;
 }
 
 /**
@@ -866,7 +903,12 @@ export async function createFacilityAccount(
   try {
     return await prisma.$transaction(async (tx) => {
       const user = await facilitiesRepo.createFacilityUser(tx, { email, passwordHash, emailVerifiedAt: new Date() });
-      const facility = await facilitiesRepo.createFacilityProfile(tx, { userId: user.id, name, type: input.type });
+      const facility = await facilitiesRepo.createFacilityProfile(tx, {
+        userId: user.id,
+        name,
+        type: input.type,
+        ...(input.contactPhone !== undefined ? { contactPhone: input.contactPhone } : {}),
+      });
       const rows = await facilitiesRepo.createFacilityCapabilities(tx, facility.id, capabilities);
       await auditService.record(tx, actor, {
         entityType: 'FacilityProfile',
@@ -891,6 +933,7 @@ export async function createFacilityAccount(
           detail: row.detail,
         })),
         createdAt: facility.createdAt,
+        contactPhone: facility.contactPhone,
       };
     });
   } catch (error) {

@@ -3729,6 +3729,36 @@
       "Unauthorized": {
         "description": "Authentication required."
       }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable error code from the error catalogue."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable text. Clients must branch on `code`, never on this."
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Structured, non-sensitive detail (e.g. Zod field failures). Present only on some codes."
+          },
+          "requestId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Same id as the X-Request-Id response header, or null if none was assigned."
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId"
+        ]
+      }
     }
   }
 }
