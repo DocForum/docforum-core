@@ -276,10 +276,18 @@ describe('login brute-force protection', () => {
 
     const badFr = await login(email, 'wrong-password-here').set('Accept-Language', 'fr');
     expect(badFr.status).toBe(401);
-    expect(badFr.body).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Adresse e-mail ou mot de passe incorrect.' });
+    expect(badFr.body).toEqual({
+      code: 'INVALID_CREDENTIALS',
+      message: 'Adresse e-mail ou mot de passe incorrect.',
+      requestId: expect.any(String),
+    });
     const badEn = await login(email, 'wrong-password-here');
     expect(badEn.status).toBe(401);
-    expect(badEn.body).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
+    expect(badEn.body).toEqual({
+      code: 'INVALID_CREDENTIALS',
+      message: 'Invalid email or password.',
+      requestId: expect.any(String),
+    });
 
     await resetThrottleState();
     for (let i = 0; i < 5; i += 1) {
@@ -291,6 +299,7 @@ describe('login brute-force protection', () => {
     expect(throttledFr.body).toEqual({
       code: 'LOGIN_THROTTLED',
       message: 'Trop de tentatives de connexion infructueuses. Réessayez plus tard.',
+      requestId: expect.any(String),
     });
     const throttledEn = await login(email);
     expect(throttledEn.status).toBe(429);

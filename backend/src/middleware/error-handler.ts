@@ -82,6 +82,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   const requestLogger: Logger =
     (req as Request & { log?: Logger }).log ?? rootLogger;
   const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
+  // Issue #551: every error body carries the same id as the `X-Request-Id`
+  // response header, so a patient's "it said internal server error"
+  // screenshot is enough to find the request in the logs. `req.requestId`
+  // is always set by this point (the requestId middleware runs first in
+  // app.ts) and is already validated/minted there — never anything echoed
+  // straight from an inbound header without going through that check.
+  const requestId = req.requestId ?? null;
 
   // The response already went out (e.g. the request deadline answered 503
   // while the handler was still running, issue #335): log it, write nothing.
@@ -146,6 +153,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       code,
       message: localizedErrorMessage(locale, code, message),
       details: { fields },
+      requestId,
     });
     return;
   }

@@ -55,7 +55,11 @@ describe('body-parser errors (issue #333)', () => {
       .send(`{"email":"a@b.c","password":"${SECRET}"`); // missing closing brace
 
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'The request body is not valid JSON.', code: 'INVALID_JSON' });
+    expect(res.body).toEqual({
+      message: 'The request body is not valid JSON.',
+      code: 'INVALID_JSON',
+      requestId: res.headers['x-request-id'],
+    });
     expect(JSON.stringify(res.body)).not.toContain(SECRET);
     expectWarnOnlyWithoutBody();
   });
