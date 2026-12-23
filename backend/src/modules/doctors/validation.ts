@@ -170,3 +170,10 @@ export const updateSpecialtySchema = z
   .refine((data) => data.name !== undefined || data.isRetired !== undefined, {
     message: 'At least one field (name or isRetired) must be provided.',
   });
+
+/** Issue #366: optional `?nonEmpty=true` filter on the public specialty list. */
+export const specialtyListQuerySchema = z
+  .object({
+    nonEmpty: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+  })
+  .strict();

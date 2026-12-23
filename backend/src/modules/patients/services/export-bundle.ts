@@ -13,6 +13,7 @@
 //       ...
 //     }
 //   }
+import { createHash } from 'node:crypto';
 import type { ExportSubject, PatientExportSection } from './export-registry';
 
 export const EXPORT_FORMAT = 'docforum.patient-export';
@@ -30,6 +31,9 @@ export class ChunkWriter {
   private bufferBytes = 0;
   private nextSeq = 0;
   private written = 0;
+  // Issue #370: SHA-256 updated incrementally per flushed chunk — the bundle
+  // is never held in memory to hash it after the fact.
+  private readonly hash = createHash('sha256');
 
   constructor(
     private readonly sink: ChunkSink,
@@ -53,6 +57,7 @@ export class ChunkWriter {
     this.buffer = [];
     this.bufferBytes = 0;
     await this.sink.writeChunk(seq, data);
+    this.hash.update(data, 'utf8');
     this.nextSeq += 1;
     this.written += Buffer.byteLength(data, 'utf8');
   }
@@ -63,6 +68,12 @@ export class ChunkWriter {
 
   get totalBytes(): number {
     return this.written;
+  }
+
+  /** Lowercase hex SHA-256 of all bytes flushed so far. Copies the hash so it
+   * can be read without finalising the writer. */
+  get sha256(): string {
+    return this.hash.copy().digest('hex');
   }
 }
 

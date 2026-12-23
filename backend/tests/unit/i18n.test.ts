@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { resolveLocale, formatMessage, localizedErrorMessage } from '../../src/i18n/index';
+import { ERROR_CATALOGUE } from '../../src/error-catalogue';
+import en from '../../src/i18n/messages/en.json';
+import fr from '../../src/i18n/messages/fr.json';
 
 describe('i18n locale resolution', () => {
   it('stored preference beats the header', () => {
@@ -62,12 +65,40 @@ describe('i18n formatMessage', () => {
 
 describe('i18n localizedErrorMessage', () => {
   it('with a catalogue entry', () => {
-    const result = localizedErrorMessage('en', 'EMAIL_NOT_VERIFIED', 'fallback');
-    expect(result).not.toBe('fallback');
+    const result = localizedErrorMessage('fr', 'EMAIL_NOT_VERIFIED', 'fallback');
+    expect(result).toBe('Vérifiez votre adresse e-mail avant de continuer.');
+  });
+
+  it('English keeps the thrower\'s own message (issue #466)', () => {
+    const result = localizedErrorMessage('en', 'VALIDATION_FAILED', 'Password must be at least 12 characters long.');
+    expect(result).toBe('Password must be at least 12 characters long.');
   });
 
   it('without a catalogue entry', () => {
     const result = localizedErrorMessage('en', 'NONEXISTENT', 'fallback');
     expect(result).toBe('fallback');
+  });
+});
+
+// Issue #466: every shared and auth code has an English and a French entry,
+// and the English entry is the catalogue's default message, word for word.
+// The four codes below get their entries with a separate error-handler fix.
+describe('i18n shared and auth error codes', () => {
+  const excluded = new Set(['DUPLICATE_RECORD', 'INVALID_REFERENCE', 'NOT_FOUND', 'INTERNAL']);
+  const codes = Object.entries(ERROR_CATALOGUE)
+    .filter(([code, definition]) => (definition.module === 'shared' || definition.module === 'auth') && !excluded.has(code));
+  const enCatalogue = en as Record<string, string>;
+  const frCatalogue = fr as Record<string, string>;
+
+  it('covers the shared and auth modules', () => {
+    expect(codes.length).toBeGreaterThan(0);
+  });
+
+  it.each(codes)('%s has en and fr entries, en equal to the catalogue message', (code, definition) => {
+    expect(enCatalogue[`errors.${code}`]).toBe(definition.message);
+    expect(formatMessage('en', `errors.${code}`)).toBe(definition.message);
+    expect(frCatalogue[`errors.${code}`]?.length ?? 0).toBeGreaterThan(0);
+    expect(frCatalogue[`errors.${code}`]).not.toBe(definition.message);
+    expect(localizedErrorMessage('fr', code, 'fallback')).toBe(frCatalogue[`errors.${code}`]);
   });
 });

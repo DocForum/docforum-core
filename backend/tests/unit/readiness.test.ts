@@ -12,6 +12,7 @@ function checks(overrides: Partial<ReadinessChecks> = {}): ReadinessChecks {
     database: vi.fn(async () => {}),
     migrations: vi.fn(async () => {}),
     payments: vi.fn(async () => 'disabled' as const),
+    objectStorage: vi.fn(async () => 'disabled' as const),
     notifications: vi.fn(() => 'listening' as const),
     ...overrides,
   };
@@ -40,6 +41,22 @@ describe('readiness checks', () => {
       status: 'ready',
       checks: { payments: 'unavailable' },
     });
+  });
+
+  it('reports object storage reachability without gating readiness (issue #367)', async () => {
+    const getReadiness = createReadinessChecker(checks({ objectStorage: async () => 'unavailable' }));
+    await expect(getReadiness()).resolves.toMatchObject({
+      status: 'ready',
+      checks: { objectStorage: 'unavailable' },
+    });
+  });
+
+  it('caches the object storage probe with the other checks (issue #367)', async () => {
+    const objectStorage = vi.fn(async () => 'reachable' as const);
+    const getReadiness = createReadinessChecker(checks({ objectStorage }), 3_000);
+    await getReadiness();
+    await getReadiness();
+    expect(objectStorage).toHaveBeenCalledTimes(1);
   });
 
   it('reports the notification fan-out listener state without gating readiness (issue #330)', async () => {
