@@ -83,7 +83,7 @@ jobs:
         run: npm run openapi:generate
 
       - name: Check OpenAPI contract is committed
-        run: git diff --exit-code -- backend/openapi.json
+        run: git diff --exit-code -- openapi.json
 
       # Issue #357: `docs/api/access-matrix.md` is generated from the routers,
       # and this fails a PR that changes a guard without regenerating it. The
