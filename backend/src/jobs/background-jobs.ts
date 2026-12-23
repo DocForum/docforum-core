@@ -17,6 +17,7 @@ import { startPatientExportJobs } from './patient-exports';
 import { startPaymentIntentJobs } from './payment-intents';
 import { startReferralExpiryJob } from './referral-expiry';
 import { startRetentionPruneJob } from './retention-prunes';
+import { startNotificationPruneJob } from './notification-prune';
 import { startNotificationFanout } from '../modules/notifications/services';
 import { startFlagCacheInvalidation } from '../modules/flags/services';
 
@@ -52,6 +53,8 @@ export function startBackgroundJobs(): BackgroundJobStop {
     // Retention prunes and lab-order expiry sweep (issue #453).
     startRetentionPruneJob(),
     startLabOrderExpiryJob(),
+    // Read-notification prune (Phase 6, issue #449).
+    startNotificationPruneJob(),
     // Cross-instance notification fan-out (Phase 6, issue #330).
     startNotificationFanout(),
     // Cross-instance feature-flag cache invalidation (Phase 8, issue #511).

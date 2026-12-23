@@ -13,6 +13,7 @@ vi.mock('../../src/jobs/consultation-sign-off', () => ({ startConsultationSignOf
 vi.mock('../../src/jobs/auth-token-prune', () => ({ startAuthTokenPruneJob: vi.fn() }));
 vi.mock('../../src/jobs/retention-prunes', () => ({ startRetentionPruneJob: vi.fn() }));
 vi.mock('../../src/jobs/lab-order-expiry', () => ({ startLabOrderExpiryJob: vi.fn() }));
+vi.mock('../../src/jobs/notification-prune', () => ({ startNotificationPruneJob: vi.fn() }));
 vi.mock('../../src/modules/notifications/services', () => ({ startNotificationFanout: vi.fn() }));
 vi.mock('../../src/modules/flags/services', () => ({ startFlagCacheInvalidation: vi.fn() }));
 
@@ -29,6 +30,7 @@ import * as consultationSignOff from '../../src/jobs/consultation-sign-off';
 import * as authTokenPrune from '../../src/jobs/auth-token-prune';
 import * as retentionPrunes from '../../src/jobs/retention-prunes';
 import * as labOrderExpiry from '../../src/jobs/lab-order-expiry';
+import * as notificationPrune from '../../src/jobs/notification-prune';
 import * as notificationsServices from '../../src/modules/notifications/services';
 import * as flagsServices from '../../src/modules/flags/services';
 import { startBackgroundJobs } from '../../src/jobs/background-jobs';
@@ -47,6 +49,7 @@ const starters: Array<ReturnType<typeof vi.fn>> = [
   authTokenPrune.startAuthTokenPruneJob,
   retentionPrunes.startRetentionPruneJob,
   labOrderExpiry.startLabOrderExpiryJob,
+  notificationPrune.startNotificationPruneJob,
   notificationsServices.startNotificationFanout,
   flagsServices.startFlagCacheInvalidation,
 ] as unknown as Array<ReturnType<typeof vi.fn>>;
