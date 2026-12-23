@@ -48,11 +48,50 @@ const requireExactlyOnePrice = <T extends z.ZodRawShape>(shape: T) =>
     });
 
 export const consultationSchema = z.object({ appointmentId: z.string().uuid(), outcome: z.enum(['resolved', 'referred', 'follow_up_needed']).nullable().optional(), notes: z.string().max(20000).nullable().optional() });
+
+/** Issue #371: normalisation used to detect duplicate drugs in one prescription —
+ * trimmed and case-insensitive. Dosage/frequency/duration are deliberately not
+ * part of the identity: the same drug may appear only once per prescription,
+ * whatever the regimen written for it. */
+export function normaliseDrugName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** Identity of an item for duplicate detection: the catalog id when linked,
+ * otherwise the normalised free-text drug name. */
+export function drugIdentity(item: { medicationId?: string; drugName?: string }): string | null {
+  if (item.medicationId !== undefined) return `medication:${item.medicationId}`;
+  if (item.drugName !== undefined) return `name:${normaliseDrugName(item.drugName)}`;
+  return null;
+}
+
+/** Label named in the duplicate error: the drug name when there is one, else
+ * the catalog id. */
+export function duplicateDrugLabel(item: { medicationId?: string; drugName?: string }): string {
+  return item.drugName?.trim() ?? item.medicationId ?? 'unknown';
+}
+
 export const prescriptionSchema = requireExactlyOnePrice({
   ...pricing,
   facilityProfileId: z.string().uuid(),
   supersedesPrescriptionId: z.string().uuid().optional(),
   items: z.array(item).min(1).max(100),
+}).superRefine((data, ctx) => {
+  const seen = new Set<string>();
+  data.items.forEach((entry, index) => {
+    const key = drugIdentity(entry);
+    if (key === null) return;
+    if (seen.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['items', index],
+        message: `Duplicate drug "${duplicateDrugLabel(entry)}": each drug may appear only once in a prescription, at any dosage.`,
+        params: { code: 'PRESCRIPTION_DUPLICATE_DRUG' },
+      });
+      return;
+    }
+    seen.add(key);
+  });
 });
 // Issue #72: the facility's judgement of a result. It travels as a query
 // parameter because the request body IS the file (raw parser), and it

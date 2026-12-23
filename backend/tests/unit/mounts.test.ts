@@ -22,7 +22,7 @@ import { metricsRouter } from '../../src/modules/metrics/routes';
 import { fulfillmentProofsRouter, pharmacyOrdersRouter } from '../../src/modules/pharmacy-orders/routes';
 import { labOrdersRouter } from '../../src/modules/lab-orders/routes';
 import { prescriptionsRouter } from '../../src/modules/prescriptions/routes';
-import { labTestsRouter } from '../../src/modules/lab-tests/routes';
+import { adminLabTestsRouter, labTestsRouter } from '../../src/modules/lab-tests/routes';
 import { paymentsAdminRouter, paymentsRouter } from '../../src/modules/payments/routes';
 import { escrowEventsRouter } from '../../src/modules/payments/routes/escrow-events';
 import { adminFacilitiesRouter, facilitiesRouter } from '../../src/modules/facilities/routes';
@@ -34,7 +34,7 @@ import { outboxAdminRouter } from '../../src/events/routes';
 import { notificationsRouter } from '../../src/modules/notifications/routes';
 import { adminFlagsRouter, meFlagsRouter } from '../../src/modules/flags/routes';
 import { intakeRouter } from '../../src/modules/intake/routes';
-import { medicationsRouter } from '../../src/modules/medications/routes';
+import { adminMedicationsRouter, medicationsRouter } from '../../src/modules/medications/routes';
 
 // Every (prefix, router) pair app.ts mounted before the module mounts
 // existed. A mount that goes missing, moves to another prefix or appears
@@ -54,6 +54,8 @@ const EXPECTED: Array<[string, unknown]> = [
   ['/intake', intakeRouter],
   ['/orders', ordersRouter],
   ['/medications', medicationsRouter],
+  // Issue #517: admin medication catalog management.
+  ['/admin', adminMedicationsRouter],
   ['/lab-results', labResultsRouter],
   ['/pharmacy-orders', pharmacyOrdersRouter],
   ['/fulfillment-proofs', fulfillmentProofsRouter],
@@ -61,6 +63,8 @@ const EXPECTED: Array<[string, unknown]> = [
   // Issue #314: prescription detail read.
   ['/prescriptions', prescriptionsRouter],
   ['/lab-tests', labTestsRouter],
+  // Issue #518: admin lab test catalog management.
+  ['/admin', adminLabTestsRouter],
   ['/admin', adminOrdersRouter],
   ['/admin', metricsRouter],
   ['/payments', paymentsRouter],

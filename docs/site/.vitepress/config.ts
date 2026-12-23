@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitepress';
+import { withMermaid } from 'vitepress-plugin-mermaid';
 
 // GitHub Pages project site — served at /docforum-core/, not domain root.
 // Only set when building for Pages (see .github/workflows/deploy-docs.yml)
@@ -30,7 +30,10 @@ const editLinkPattern = new Function(
   `const editLinks = ${JSON.stringify(editLinks)}; return editLinks[payload.filePath] || 'https://github.com/DocForum';`,
 ) as (payload: { filePath: string }) => string;
 
-export default defineConfig({
+// Issue #539: renders the ```mermaid fences in docs/module-graph.md (and any
+// future Mermaid diagram) client-side. GitHub renders the same fences
+// natively, so no change was needed there.
+export default withMermaid({
   base,
   title: 'DocForum Docs',
   description:
@@ -97,6 +100,7 @@ export default defineConfig({
           items: [
             { text: 'Overview', link: '/architecture/overview' },
             { text: 'Essentials (quick reference)', link: '/architecture/essentials' },
+            { text: 'Module dependency graph', link: '/architecture/module-graph' },
           ],
         },
         {

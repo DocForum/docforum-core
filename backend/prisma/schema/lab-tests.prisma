@@ -1,0 +1,15 @@
+// Controlled lab test catalog (backend/src/modules/lab-tests). Issue #518
+// moves the catalog behind `GET /lab-tests` (issue #70) from a hard-coded
+// array into this table so a test can be added/corrected/retired without a
+// deploy.
+
+model LabTest {
+  id           String    @id @default(uuid())
+  code         String    @unique
+  name         String
+  specimenType String?
+  category     String?
+  retiredAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}

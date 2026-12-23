@@ -44,6 +44,15 @@ export const priceFiltersSchema = z.object({
  * directory can never be listed) plus the optional distance sort of issue
  * #74. `type` is the facility kind; `capabilityType` is narrower and
  * carries an optional exact `detail`.
+ *
+ * Issue #523: `sort=distance|price` picks the ORDER BY — `distance` is the
+ * pre-existing default; `price` requires `catalogItemCode` (prices in
+ * different assets aren't comparable, so sorting needs one asset — `asset`
+ * already defaults to native XLM the same way price resolution does).
+ *
+ * Issue #526: `q` is an optional case-insensitive substring match on the
+ * facility name, combinable with every other filter. Trimmed; 2-100 chars
+ * so a single character can't force a full-table scan-shaped query.
  */
 export const eligibleFacilitiesQuerySchema = z
   .object({
@@ -63,6 +72,8 @@ export const eligibleFacilitiesQuerySchema = z
       .transform((value) => value === 'true')
       .optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
+    q: z.string().trim().min(2).max(100).optional(),
+    sort: z.enum(['distance', 'price']).optional(),
   })
   .refine((query) => query.type !== undefined || query.capabilityType !== undefined, {
     message: 'type or capabilityType is required.',
@@ -71,6 +82,10 @@ export const eligibleFacilitiesQuerySchema = z
   .refine((query) => query.radiusKm === undefined || query.near !== undefined, {
     message: 'radiusKm requires near=lat,lng.',
     path: ['radiusKm'],
+  })
+  .refine((query) => query.sort !== 'price' || query.catalogItemCode !== undefined, {
+    message: 'sort=price requires catalogItemCode.',
+    path: ['sort'],
   });
 
 export type EligibleFacilitiesQuery = z.infer<typeof eligibleFacilitiesQuerySchema>;
@@ -161,6 +176,13 @@ export const listAdminFacilitiesQuerySchema = z
   .strict();
 
 export type ListAdminFacilitiesQuery = z.infer<typeof listAdminFacilitiesQuerySchema>;
+
+/** Issue #372: `?dryRun=true` validates a bulk CSV import without writing. */
+export const bulkImportQuerySchema = z
+  .object({
+    dryRun: z.enum(['true', 'false']).transform((value) => value === 'true').optional().default(false),
+  })
+  .strict();
 
 export const retirePriceItemSchema = z.object({
   catalogItemCode: z.string().min(1).max(100),

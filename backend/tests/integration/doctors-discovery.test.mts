@@ -329,4 +329,36 @@ describe('doctor discovery', () => {
     expect(en.body.items.some((item: { id: string }) => item.id === doctor.profileId)).toBe(true);
     expect(en.body.items.some((item: { id: string }) => item.id === secondDoctorProfileId)).toBe(false);
   });
+
+  // Issue #366: verified-doctor counts in one grouped query and the
+  // optional `?nonEmpty=true` filter.
+  it('includes verifiedDoctorCount on GET /specialties and supports nonEmpty=true', async () => {
+    const fixtureModule = await import('./helpers/fixtures.mjs');
+    const countedSpecialtyId = await fixtureModule.makeSpecialty(prisma, `Counted ${runId}`);
+    const emptySpecialtyId = await fixtureModule.makeSpecialty(prisma, `Nobody ${runId}`);
+
+    // Two verified doctors count; an unverified one and a deactivated one do not.
+    await fixtureModule.makeDoctor(app, prisma, emailedTokens, runId + 501, { specialtyId: countedSpecialtyId });
+    await fixtureModule.makeDoctor(app, prisma, emailedTokens, runId + 502, { specialtyId: countedSpecialtyId });
+    const pending = await fixtureModule.makeDoctor(app, prisma, emailedTokens, runId + 503);
+    await prisma.doctorProfile.update({ where: { id: pending.profileId }, data: { verificationStatus: 'pending' } });
+    await prisma.doctorSpecialty.create({ data: { doctorProfileId: pending.profileId, specialtyId: countedSpecialtyId } });
+    const deactivated = await fixtureModule.makeDoctor(app, prisma, emailedTokens, runId + 504, { specialtyId: countedSpecialtyId });
+    await prisma.user.update({ where: { id: deactivated.userId }, data: { deactivatedAt: new Date() } });
+
+    const all = await request(app).get('/specialties');
+    expect(all.status).toBe(200);
+    const counted = all.body.find((item: { id: string }) => item.id === countedSpecialtyId);
+    const empty = all.body.find((item: { id: string }) => item.id === emptySpecialtyId);
+    expect(counted.verifiedDoctorCount).toBe(2);
+    expect(empty.verifiedDoctorCount).toBe(0);
+
+    const nonEmpty = await request(app).get('/specialties').query({ nonEmpty: true });
+    expect(nonEmpty.status).toBe(200);
+    expect(nonEmpty.body.some((item: { id: string }) => item.id === countedSpecialtyId)).toBe(true);
+    expect(nonEmpty.body.some((item: { id: string }) => item.id === emptySpecialtyId)).toBe(false);
+    for (const item of nonEmpty.body) {
+      expect(item.verifiedDoctorCount).toBeGreaterThan(0);
+    }
+  });
 });
