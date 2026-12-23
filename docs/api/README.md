@@ -16,7 +16,7 @@ Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-r
 | Method & path | Auth | Notes |
 |---|---|---|
 | `GET /health/live` | none | Process liveness only; returns `200` while the HTTP process is running. |
-| `GET /health/ready` | none | Cached for three seconds. Returns `200` when required configuration, Postgres, and the latest committed Prisma migration are ready; otherwise `503`. A configured Stellar RPC result is reported separately and does not make the whole API unready. |
+| `GET /health/ready` | none | Cached for three seconds. Returns `200` when required configuration, Postgres, and the latest committed Prisma migration are ready; otherwise `503`. A configured Stellar RPC result and the object-storage probe (`objectStorage`: `disabled` / `reachable` / `unavailable`, a cheap HEAD on the bucket — issue #367) are reported separately and do not make the whole API unready. |
 | `GET /health` | none | Backward-compatible alias for liveness. |
 
 Request-body errors (issue #333), on every route that parses JSON:
@@ -217,7 +217,7 @@ admin-only routes make outstanding invites visible and cancellable.
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /specialties` | none | Lists the seeded specialty catalog as `{ id, name, slug }` records. |
+| `GET /specialties` | none | Lists the seeded specialty catalog as `{ id, name, slug, verifiedDoctorCount }` records. `verifiedDoctorCount` counts verified, active, currently-bookable doctors holding the specialty (same eligibility as `GET /doctors`), computed in one grouped query; `?nonEmpty=true` hides specialties with none (issue #366). |
 
 ## Symptoms (`/symptoms`) — `backend/src/modules/doctors`
 
@@ -242,7 +242,7 @@ not an automated triage tool. Retired symptoms are hidden from search.
 | Method & path | Auth | Body | Notes |
 |---|---|---|---|
 | `GET /availability/doctors/:doctorProfileId/slots` | none | — | Lists that doctor's open, future slots. Public on purpose — a patient needs to see availability before signing in. **Returns `409` if the doctor's account is deactivated or deleted.** |
-| `POST /availability/doctors/:doctorProfileId/slots/generate` | doctor (self only) | `{ date: 'YYYY-MM-DD', startHour, endHour, slotLengthMinutes }` | Fixed-length, single-day generation — no recurrence engine (ARCHITECTURE.md §6.3.6 guardrail). Idempotent: re-running with an overlapping range skips slots that already exist rather than erroring or duplicating. |
+| `POST /availability/doctors/:doctorProfileId/slots/generate` | doctor (self only) | `{ date: 'YYYY-MM-DD', startHour, endHour, slotLengthMinutes }` or `{ date, startTime: 'HH:MM', endTime: 'HH:MM', slotLengthMinutes }` | Fixed-length, single-day generation — no recurrence engine (ARCHITECTURE.md §6.3.6 guardrail). Idempotent: re-running with an overlapping range skips slots that already exist rather than erroring or duplicating. `startTime`/`endTime` (issue #492) are the doctor's local time, minutes a multiple of 5, `24:00` allowed as end of day; send them or the hour pair, not both. |
 
 - `GET /availability/doctors/:doctorProfileId/slots`: supports optional `?from=&to=` ISO date-time query parameters (capped to 31 days span, default to next 14 days, `from` in the past clamped to `now`). Backed by composite index `(doctorProfileId, status, startTime)`.
 

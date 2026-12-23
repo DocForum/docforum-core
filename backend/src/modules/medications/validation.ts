@@ -12,3 +12,21 @@ export const searchMedicationsQuerySchema = z.object({
   q: z.string().trim().min(2).max(100),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
+
+// --- Admin catalog management (issue #517) ---------------------------------
+
+export const createMedicationSchema = z.object({
+  genericName: z.string().trim().min(1).max(200),
+  strength: z.string().trim().min(1).max(100),
+  form: z.string().trim().min(1).max(100),
+  route: z.string().trim().min(1).max(100),
+  externalCode: z.string().trim().min(1).max(100).nullable().optional(),
+});
+
+export const updateMedicationSchema = z.object({
+  genericName: z.string().trim().min(1).max(200).optional(),
+  strength: z.string().trim().min(1).max(100).optional(),
+  form: z.string().trim().min(1).max(100).optional(),
+  route: z.string().trim().min(1).max(100).optional(),
+  externalCode: z.string().trim().min(1).max(100).nullable().optional(),
+});

@@ -381,3 +381,14 @@ evaluated here.
 | `FEE_SPONSOR_PER_PATIENT_LIMIT` | `10` | — |  | Fee-sponsored transactions: sponsor account (falls back to PLATFORM_PAYER_PUBLIC_KEY) and per-patient / global budgets. |
 | `FEE_SPONSOR_GLOBAL_LIMIT` | `1000` | — |  | Fee-sponsored transactions: sponsor account (falls back to PLATFORM_PAYER_PUBLIC_KEY) and per-patient / global budgets. |
 | `RLS_TEST_BYPASS` | `1` | — |  | TEST ONLY: `1` bypasses Postgres row-level security for queries without a request context. Never set it outside the test suite. |
+
+## Unmapped
+
+Documented in `.env.example` but not yet assigned to a section above:
+
+| Variable | Default | Unit | Required in production | Description |
+|---|---|---|---|---|
+| `NOTIFICATION_PRUNE_BATCH_SIZE` | `500` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
+| `NOTIFICATION_PRUNE_INTERVAL_SECONDS` | `3600` | seconds |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
+| `NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN` | `20` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
+| `NOTIFICATION_RETENTION_DAYS` | `180` | days |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |

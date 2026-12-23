@@ -308,6 +308,85 @@ describe('facility price lists and intent pricing (issue #127)', () => {
     ).rejects.toMatchObject({ status: 400, code: 'SORT_PRICE_REQUIRES_CATALOG_ITEM' });
   });
 
+  // Issue #372: bulk CSV import of price lists.
+  describe('bulk CSV import', () => {
+    const when = () => new Date(Date.now() - 3 * MINUTE).toISOString();
+    const header = 'catalogItemCode,asset,amount,effectiveFrom';
+
+    it('imports every valid row in one transaction, appends versions, and audits once', async () => {
+      const csv = [
+        header,
+        `bulk-a-${runId},native,1000000,${when()}`,
+        `bulk-b-${runId},native,2000000,${when()}`,
+      ].join('\n');
+      const result = await facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv });
+      expect(result.dryRun).toBe(false);
+      expect(result.rowCount).toBe(2);
+      expect(result.prices).toHaveLength(2);
+
+      const stored = await prisma.facilityPrice.findMany({
+        where: { catalogItemCode: { in: [`bulk-a-${runId}`, `bulk-b-${runId}`] } },
+      });
+      expect(stored).toHaveLength(2);
+      const audit = await prisma.auditEvent.findFirst({
+        where: { entityType: 'FacilityPrice', entityId: facilityId, action: 'facility_price.bulk_imported' },
+      });
+      expect(audit).not.toBeNull();
+      expect((audit?.metadata as { rowCount?: number } | null)?.rowCount).toBe(2);
+    });
+
+    it('validates without writing when dryRun=true', async () => {
+      const before = await prisma.facilityPrice.count();
+      const csv = [header, `bulk-dry-${runId},native,3000000,${when()}`].join('\n');
+      const result = await facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv, dryRun: true });
+      expect(result).toEqual({ dryRun: true, rowCount: 1, prices: [] });
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+
+    it('returns per-row errors for bad rows and writes nothing', async () => {
+      const before = await prisma.facilityPrice.count();
+      const csv = [
+        header,
+        `bulk-bad-${runId},native,4000000,${when()}`,
+        `bulk-bad-${runId},native,1.5,${when()}`,
+        `bulk-bad-${runId},native,1e7,${when()}`,
+      ].join('\n');
+      const error = await facilitiesService
+        .bulkImportPriceVersions(ownerActor, facilityId, { csv })
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ status: 400, code: 'VALIDATION_FAILED' });
+      const details = (error as { details?: { errors?: Array<{ row: number }> } }).details;
+      expect(details?.errors?.map((entry) => entry.row)).toEqual([3, 4]);
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+
+    it('rejects duplicate effective times, within the CSV or against existing rows, atomically', async () => {
+      const duplicateWhen = when();
+      const withinCsv = [
+        header,
+        `bulk-dup-${runId},native,5000000,${duplicateWhen}`,
+        `bulk-dup-${runId},native,6000000,${duplicateWhen}`,
+      ].join('\n');
+      const perRowError = await facilitiesService
+        .bulkImportPriceVersions(ownerActor, facilityId, { csv: withinCsv })
+        .catch((caught: unknown) => caught);
+      expect(perRowError).toMatchObject({ status: 400, code: 'VALIDATION_FAILED' });
+
+      await publish({ catalogItemCode: `bulk-conflict-${runId}`, effectiveFrom: duplicateWhen });
+      const before = await prisma.facilityPrice.count();
+      const againstExisting = [
+        header,
+        `bulk-ok-${runId},native,7000000,${duplicateWhen}`,
+        `bulk-conflict-${runId},native,8000000,${duplicateWhen}`,
+      ].join('\n');
+      await expect(
+        facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv: againstExisting }),
+      ).rejects.toMatchObject({ status: 409, code: 'PRICE_EFFECTIVE_FROM_CONFLICT' });
+      // The first row did not sneak in: the whole import rolled back.
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+  });
+
   it('still supports an explicit amount (legacy manual pricing) with no catalog code', async () => {
     const order = await ordersService.issueLabOrder(doctorActor, {
       consultationId,

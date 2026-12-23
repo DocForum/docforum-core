@@ -152,6 +152,13 @@ export const createFacilitySchema = z.object({
 
 export const addCapabilitySchema = facilityCapabilitySchema;
 
+/** Issue #372: `?dryRun=true` validates a bulk CSV import without writing. */
+export const bulkImportQuerySchema = z
+  .object({
+    dryRun: z.enum(['true', 'false']).transform((value) => value === 'true').optional().default(false),
+  })
+  .strict();
+
 export const retirePriceItemSchema = z.object({
   catalogItemCode: z.string().min(1).max(100),
   asset: z.string().min(1).max(120).optional(),

@@ -92,6 +92,23 @@ export function createPriceVersion(
   return db.facilityPrice.create({ data });
 }
 
+/** Appends many price versions in one statement (issue #372). Callers own the
+ * transaction so the whole import is all-or-nothing. */
+export function createPriceVersions(
+  db: Db,
+  facilityId: string,
+  rows: Array<{
+    catalogItemCode: string;
+    asset: string;
+    amount: bigint;
+    effectiveFrom: Date;
+  }>,
+) {
+  return db.facilityPrice.createManyAndReturn({
+    data: rows.map((row) => ({ facilityId, ...row })),
+  });
+}
+
 /** Conditional update for facility profile fields (issue #319).
  * Returns the updated row or null on a version conflict. */
 export function updateFacilityProfile(
