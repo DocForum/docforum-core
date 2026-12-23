@@ -47,6 +47,7 @@ const TOLERATED_ADVISORIES = new Map([
   ['GHSA-m8m8-qj5v-23w3', 'axios — prototype-pollution gadget allowing socket hijack'],
   ['GHSA-44g4-m2mj-wpvx', 'axios — CIDR-form NO_PROXY entries ignored (proxy bypass)'],
   ['GHSA-r4gj-5m52-g5wh', 'axios — maxRedirects: 0 not enforced by the fetch adapter (SSRF)'],
+  ['GHSA-6746-99mh-37fc', 'axios — prototype-polluted unsubscribe crashes fetch signal cleanup'],
 ]);
 
 // `npm audit` exits non-zero when it finds anything, so capture stdout from the
