@@ -182,17 +182,16 @@ evaluated here.
 
 | Variable | Default | Unit | Required in production | Description |
 |---|---|---|---|---|
-| `EMAIL_ENABLED` | `false` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `EMAIL_FROM` | `DocForum <noreply@docforum.local>` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `POSTMARK_SERVER_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `POSTMARK_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SENDGRID_FROM_EMAIL` | *(empty)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SMS_ENABLED` | `false` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SMS_DAILY_CAP` | `5` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_ACCOUNT_SID` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_AUTH_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_FROM_NUMBER` | *(unset)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `EMAIL_ENABLED` | `false` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `EMAIL_FROM` | `DocForum <noreply@docforum.local>` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `POSTMARK_SERVER_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `POSTMARK_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `SMS_ENABLED` | `false` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `SMS_DAILY_CAP` | `5` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_ACCOUNT_SID` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_AUTH_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_FROM_NUMBER` | *(unset)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
 | `EXPOSE_OPENAPI` | `true` | — |  | Serve /openapi.json and /docs. Defaults to true outside production. |
 
 ## Object storage (src/config/sections/objectStorage.ts)
@@ -388,6 +387,8 @@ Documented in `.env.example` but not yet assigned to a section above:
 
 | Variable | Default | Unit | Required in production | Description |
 |---|---|---|---|---|
+| `LAB_ORDER_ROUTINE_REMINDER_DAYS` | `2` | days |  | Lab-order TTLs in days (issue #313): expiresAt is set at issuance from these, and the lab-order expiry sweep expires (and refunds) unfulfilled orders past it. |
+| `LAB_ORDER_URGENT_REMINDER_DAYS` | `1` | days |  | Lab-order TTLs in days (issue #313): expiresAt is set at issuance from these, and the lab-order expiry sweep expires (and refunds) unfulfilled orders past it. |
 | `NOTIFICATION_PRUNE_BATCH_SIZE` | `500` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_PRUNE_INTERVAL_SECONDS` | `3600` | seconds |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN` | `20` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |

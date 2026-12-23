@@ -24,6 +24,7 @@ export const eventPayloadSchemas = {
 	'order.fulfilled': orderPayload,
 	'order.rejected': orderPayload,
 	'order.expired': orderPayload,
+	'order.expiry_reminder': orderPayload,
 } as const;
 
 export type DomainEventType = keyof typeof eventPayloadSchemas;
