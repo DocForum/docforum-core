@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
 import * as notificationsService from '../services';
-import { verifyAccessToken } from '../../auth/services';
+import { getNotificationRecipient, verifyAccessToken } from '../../auth/services';
 import { notificationHub, tokenExpiredFrame } from '../services/stream';
 
 const listQuerySchema = z.object({
@@ -40,6 +40,30 @@ export async function markRead(req: Request, res: Response) {
 export async function markAllRead(req: Request, res: Response) {
 	const result = await notificationsService.markAllMyNotificationsRead(getUserId(req));
 	res.status(200).json({ updated: result.count });
+}
+
+async function currentPhoneOrThrow(userId: string): Promise<string> {
+	const recipient = await getNotificationRecipient(userId);
+	if (!recipient?.phone) {
+		throw new HttpError('SMS_PHONE_REQUIRED', 'Set a phone number before changing SMS consent.');
+	}
+	return recipient.phone;
+}
+
+/** `POST /notifications/sms/opt-in` — consent for the caller's current number. */
+export async function optInSms(req: Request, res: Response) {
+	const userId = getUserId(req);
+	const phone = await currentPhoneOrThrow(userId);
+	await notificationsService.optSmsIn(userId, phone);
+	res.status(200).json({ phone, status: 'opted_in' });
+}
+
+/** `POST /notifications/sms/opt-out` — withdraw consent for the current number. */
+export async function optOutSms(req: Request, res: Response) {
+	const userId = getUserId(req);
+	const phone = await currentPhoneOrThrow(userId);
+	await notificationsService.optSmsOut(userId, phone);
+	res.status(200).json({ phone, status: 'opted_out' });
 }
 
 // SSE stream endpoint (issue #97).

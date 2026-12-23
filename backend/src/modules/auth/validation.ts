@@ -119,3 +119,8 @@ export const requestEmailChangeSchema = z.object({
 export const confirmEmailChangeSchema = z.object({
   token: z.string().min(1, 'token is required to confirm an email change.'),
 });
+
+// Phase 6, issue #450 — set or clear the caller's phone number.
+export const updatePhoneSchema = z.object({
+  phone: z.union([z.string(), z.null()]),
+});

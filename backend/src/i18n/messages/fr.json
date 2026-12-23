@@ -50,6 +50,7 @@
   "errors.INVALID_TOKEN": "Jeton invalide.",
   "errors.TOKEN_ALREADY_USED": "Ce jeton a déjà été utilisé.",
   "errors.TOKEN_EXPIRED": "Ce jeton a expiré.",
+  "errors.INVALID_PHONE": "Le numéro de téléphone doit être un numéro E.164 valide.",
   "errors.INVALID_VERIFICATION_TOKEN": "Jeton de vérification d'adresse e-mail invalide.",
   "errors.VERIFICATION_TOKEN_EXPIRED": "Ce lien de vérification a expiré. Demandez-en un nouveau.",
   "errors.EMAIL_ALREADY_VERIFIED": "Cette adresse e-mail est déjà vérifiée.",

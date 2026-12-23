@@ -50,6 +50,7 @@
   "errors.INVALID_TOKEN": "Invalid token.",
   "errors.TOKEN_ALREADY_USED": "This token has already been used.",
   "errors.TOKEN_EXPIRED": "This token has expired.",
+  "errors.INVALID_PHONE": "Phone number must be a valid E.164 number.",
   "errors.INVALID_VERIFICATION_TOKEN": "Invalid email verification token.",
   "errors.VERIFICATION_TOKEN_EXPIRED": "This verification link has expired. Request a new one.",
   "errors.EMAIL_ALREADY_VERIFIED": "This email address is already verified.",

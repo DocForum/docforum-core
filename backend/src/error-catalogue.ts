@@ -418,6 +418,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'The token passed its TTL.',
     guidance: 'Request a new token.',
   },
+  INVALID_PHONE: {
+    status: 400,
+    module: 'auth',
+    message: 'Phone number must be a valid E.164 number.',
+    meaning: 'The supplied phone number could not be normalised to E.164.',
+    guidance: 'Send a number in E.164 form, for example +2348000000000, or null to clear it.',
+  },
   INVALID_VERIFICATION_TOKEN: {
     status: 400,
     module: 'auth',
@@ -2465,6 +2472,13 @@ export const ERROR_CATALOGUE = {
     message: 'Too many open notification streams. Close one and try again.',
     meaning: 'The per-user concurrent stream limit was reached.',
     guidance: 'Close an existing stream before opening another.',
+  },
+  SMS_PHONE_REQUIRED: {
+    status: 400,
+    module: 'notifications',
+    message: 'Set a phone number before changing SMS consent.',
+    meaning: 'The caller has no phone number on the account.',
+    guidance: 'Set a phone number with PATCH /auth/phone, then retry.',
   },
 
   // ---------------------------------------------------------------------------
