@@ -55,3 +55,19 @@ export function parseStroopsAmount(
   }
   return parsed;
 }
+
+/** Formats an integer amount in an asset's smallest unit as an exact decimal
+ * string, e.g. (12345678n, 7) → "1.2345678". BigInt/string only — never
+ * Number — so very large values keep every digit. The fraction is always
+ * padded to `decimals` places (trailing zeros kept), matching a ledger's
+ * fixed-scale display. */
+export function formatSmallestUnit(amount: bigint, decimals: number): string {
+  if (!Number.isInteger(decimals) || decimals < 0) {
+    throw new Error('decimals must be a non-negative integer.');
+  }
+  const negative = amount < 0n;
+  const digits = (negative ? -amount : amount).toString().padStart(decimals + 1, '0');
+  const whole = decimals === 0 ? digits : digits.slice(0, -decimals);
+  const fraction = decimals === 0 ? '' : digits.slice(-decimals);
+  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+}

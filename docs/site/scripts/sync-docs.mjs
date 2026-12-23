@@ -175,6 +175,10 @@ async function main() {
     'docs/runbooks/escrow-event-alerts.md',
     'runbooks/escrow-event-alerts.md',
   );
+  await copyLocal(
+    'docs/runbooks/outbox-dead-letters.md',
+    'runbooks/outbox-dead-letters.md',
+  );
 
   console.log('\ndocforum-web (remote — github.com/DocForum/docforum-web@main):');
   await fetchRemote('docforum-web', 'README.md', 'repos/web/readme.md');

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { authenticate, requireRole, requireVerifiedEmail } from '../../../middleware/auth';
 import { requireIfMatch } from '../../../middleware/optimistic-concurrency';
 import { apiRateLimit } from '../../../middleware/rate-limit';
@@ -39,6 +39,19 @@ facilitiesRouter.post(
   requireRole('facility'),
   requireVerifiedEmail,
   facilitiesController.createOwnPrice,
+);
+
+// Bulk CSV import (issue #372): accepts a raw `text/csv` body (or JSON `{ csv }`),
+// with `?dryRun=true` to validate without writing. Size-capped here and again
+// in the service.
+facilitiesRouter.post(
+  '/me/prices/bulk',
+  apiRateLimit,
+  authenticate,
+  requireRole('facility'),
+  requireVerifiedEmail,
+  express.text({ type: 'text/csv', limit: '256kb' }),
+  facilitiesController.bulkImportOwnPrices,
 );
 
 // Retire a price item (facility-only write; `/retire` before `/:priceId` so

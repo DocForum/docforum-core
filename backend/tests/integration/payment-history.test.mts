@@ -117,6 +117,7 @@ describe('payment history and facility ledger APIs', () => {
     expect(first.body.items).toHaveLength(2);
     expect(first.body.nextCursor).toEqual(expect.any(String));
     expect(first.body.items[0].amount).toBe('30');
+    expect(first.body.items[0].amountDecimal).toBe('0.0000030');
     expect(first.body.items[0].refundAfter).toBeNull();
 
     const second = await request(app)
@@ -126,6 +127,7 @@ describe('payment history and facility ledger APIs', () => {
     expect(second.status).toBe(200);
     expect(second.body.items).toHaveLength(1);
     expect(second.body.items[0].amount).toBe('9007199254740993');
+    expect(second.body.items[0].amountDecimal).toBe('900719925.4740993');
     expect(second.body.nextCursor).toBeNull();
 
     const otherPatient = await request(app).get('/payments/mine').set('Authorization', `Bearer ${patientB.token}`);
@@ -159,14 +161,18 @@ describe('payment history and facility ledger APIs', () => {
     expect(response.status).toBe(200);
     expect(response.body.items).toHaveLength(1);
     expect(response.body.items[0].amount).toBe('9007199254740993');
+    expect(response.body.items[0].amountDecimal).toBe('900719925.4740993');
     expect(response.body.items[0].stellarTxHash).toBe('a'.repeat(64));
     expect(response.body.items[0].asset).toEqual({ type: 'native', code: 'XLM' });
     expect(response.body.totals).toEqual([
       {
         asset: { type: 'native', code: 'XLM' },
         escrowed: '9007199254740993',
+        escrowedDecimal: '900719925.4740993',
         released: '20',
+        releasedDecimal: '0.0000020',
         refunded: '30',
+        refundedDecimal: '0.0000030',
       },
     ]);
 

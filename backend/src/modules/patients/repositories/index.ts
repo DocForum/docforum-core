@@ -84,7 +84,7 @@ export async function claimPendingExport(
   const rows = await prisma.$queryRaw<ClaimedExport[]>`
     UPDATE "PatientExport"
     SET "status" = 'processing', "attempt" = "attempt" + 1, "startedAt" = ${startedAt},
-        "schemaVersion" = ${schemaVersion}, "updatedAt" = NOW()
+        "schemaVersion" = ${schemaVersion}, "sha256" = NULL, "updatedAt" = NOW()
     WHERE "id" = ${exportId} AND "status" = 'pending'
     RETURNING "id", "attempt", "patientProfileId"
   `;
@@ -113,6 +113,7 @@ export async function markExportReady(
     generatedAt: Date;
     expiresAt: Date;
     sizeBytes: number;
+    sha256: string | null;
     chunkCount: number | null;
     bundleObjectKey: string | null;
     bundleContentType: string | null;
