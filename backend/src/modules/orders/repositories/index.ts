@@ -319,3 +319,13 @@ export async function createOrderDispute(
     },
   });
 }
+
+/** Issue #507: count and oldest `createdAt` of open (`pending`) disputes.
+ * Matches the admin dispute queue's status filter; no order/patient fields. */
+export function findOpenDisputeStats(db: DbClient = prisma) {
+  return db.orderDispute.aggregate({
+    where: { status: 'pending' },
+    _count: { _all: true },
+    _min: { createdAt: true },
+  });
+}

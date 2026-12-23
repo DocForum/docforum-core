@@ -33,6 +33,16 @@ export async function getFulfillment(req: Request, res: Response) {
   res.status(200).json(record);
 }
 
+/** POST /pharmacy-orders/fulfillments/:id/confirm-receipt (issue #515). */
+export async function confirmFulfillmentReceipt(req: Request, res: Response) {
+  const record = await pharmacyOrdersService.confirmFulfillmentReceipt(
+    getParam(req, 'id'),
+    requireUser(req),
+    auditActor(req),
+  );
+  res.status(200).json(record);
+}
+
 export async function updateFulfillmentRecord(req: Request, res: Response) {
   const input = updateFulfillmentRecordSchema.parse(req.body);
   const record = await pharmacyOrdersService.updateFulfillmentRecord(

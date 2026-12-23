@@ -5,10 +5,10 @@ import { config } from '../../src/config';
 // Each now comes from a file in src/config/sections/; add a key here when
 // you add a section.
 const KEYS = [
-  'accessLog', 'accountPurge', 'adminInvites', 'appBaseUrl', 'appointments', 'auth', 'availability', 'consultations', 'cookie', 'corsOrigins',
-  'databaseUrl', 'expirySweeps', 'featureFlags', 'fileScanning', 'http', 'idempotency', 'jwt', 'labOrders', 'labResults', 'log', 'loginThrottle', 'notificationFanout',
+  'accessLog', 'accountPurge', 'adminInvites', 'appBaseUrl', 'appointments', 'auth', 'availability', 'compression', 'consultations', 'cookie', 'corsOrigins', 'corsPreflightMaxAgeSeconds',
+  'databaseUrl', 'expirySweeps', 'featureFlags', 'fileScanning', 'http', 'idempotency', 'jobs', 'jwt', 'labOrders', 'labResults', 'log', 'loginThrottle', 'notificationFanout',
   'notifications', 'objectStorage', 'orders', 'outbox', 'passwordReset', 'patientExport', 'patients', 'payments', 'port', 'publicApiBaseUrl', 'rateLimit',
-  'referrals', 'securityHeaders', 'sep10', 'sessions', 'tokenPrune', 'trustProxy', 'twoFactor', 'walletLink',
+  'referrals', 'securityHeaders', 'sep10', 'sessions', 'shutdownReadinessGraceMs', 'specialtiesSymptomsCacheMaxAgeSeconds', 'tokenPrune', 'trustProxy', 'twoFactor', 'walletLink',
 ];
 
 describe('config sections', () => {

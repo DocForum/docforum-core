@@ -68,6 +68,7 @@ export function updateReferralConditional(
     cancelledReason?: string;
     declineReason?: ReferralDeclineReason;
     declineReasonNote?: string | null;
+    expiryReminderSentAt?: Date | null;
   },
 ) {
   return db.referral.updateMany({
@@ -99,6 +100,46 @@ export function expireStalePendingReferrals(db: DbClient, cutoff: Date, now: Dat
       // tell the referring doctor their referral lapsed.
       referringDoctorNotifiedAt: now,
     },
+  });
+}
+
+/**
+ * Issue #506: count and oldest `updatedAt` of pending referrals whose last
+ * state change is older than `cutoff`. Uses `updatedAt` for the same reason
+ * the expiry sweep does: a referral returned to `pending` starts a fresh
+ * waiting period. One aggregate query; no row identifiers leave the module.
+ */
+export function findStalePendingReferralStats(db: DbClient, cutoff: Date) {
+  return db.referral.aggregate({
+    where: { status: 'pending', updatedAt: { lt: cutoff } },
+    _count: { _all: true },
+    _min: { updatedAt: true },
+  });
+}
+
+/**
+ * Issue #534: pending referrals within the reminder window of their TTL
+ * deadline that have not been reminded yet. `reminderCutoff` is
+ * `now - (pendingTtlDays - expiryReminderDays)` — the same shape as the
+ * expiry sweep's own cutoff, just a smaller delay — so a referral matches
+ * here before it matches `expireStalePendingReferrals`, never after.
+ */
+export function listReferralsNeedingExpiryReminder(db: DbClient, reminderCutoff: Date) {
+  return db.referral.findMany({
+    where: { status: 'pending', updatedAt: { lt: reminderCutoff }, expiryReminderSentAt: null },
+    select: { id: true, referringDoctor: { select: { userId: true } } },
+  });
+}
+
+/**
+ * One conditional UPDATE: only marks `expiryReminderSentAt` when the
+ * referral is still pending and has not been reminded yet, so two
+ * concurrent sweep runs can send at most one reminder between them.
+ */
+export function markExpiryReminderSent(db: DbClient, id: string, now: Date) {
+  return db.referral.updateMany({
+    where: { id, status: 'pending', expiryReminderSentAt: null },
+    data: { expiryReminderSentAt: now },
   });
 }
 

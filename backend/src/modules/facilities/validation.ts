@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { openingHoursSchema } from './opening-hours';
+import { timeZoneSchema } from '../../utils/time-zones';
 
 /** Coordinate bounds shared by the `near` parser and the facility profile
  * update (issue #319), so a facility can't store a point search rejects. */
@@ -53,6 +55,13 @@ export const eligibleFacilitiesQuerySchema = z
     detail: z.string().min(1).max(200).optional(),
     near: nearSchema.optional(),
     radiusKm: z.coerce.number().positive().max(20000).optional(),
+    // Issue #520: when true, only facilities confirmed open at `at` (default
+    // now) in their own time zone are returned; facilities with no hours set
+    // are "hours unknown" and excluded from an explicit open-now filter.
+    openNow: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
   })
   .refine((query) => query.type !== undefined || query.capabilityType !== undefined, {
@@ -88,6 +97,10 @@ export const facilityUpdateSchema = z
       .min(LONGITUDE_BOUNDS.min, 'longitude must be between -180 and 180.')
       .max(LONGITUDE_BOUNDS.max, 'longitude must be between -180 and 180.')
       .optional(),
+    // Issue #520: weekly opening hours (structured JSON) and the IANA zone
+    // they are interpreted in. Null clears either value.
+    openingHours: openingHoursSchema.nullable().optional(),
+    timeZone: timeZoneSchema.nullable().optional(),
   })
   .strict()
   .refine((data) => Object.values(data).some((v) => v !== undefined), {

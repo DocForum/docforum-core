@@ -491,6 +491,37 @@ describe('doctor day view and appointment status transitions (issue #358)', () =
       expect(res.body.status).toBe('completed');
     });
 
+    // Issue #494: completedAt is set exactly once, atomically with the
+    // status transition to completed, and left null for the other
+    // terminal statuses.
+    it('sets completedAt exactly once when an appointment is completed, and never for cancelled/no_show', async () => {
+      const doctor = await makeDoctor();
+      const completedId = await book(patientOne, (await makeSlot(doctor, '2026-03-17T09:00:00.000Z')).id);
+      const cancelledId = await book(patientOne, (await makeSlot(doctor, '2026-03-17T10:00:00.000Z')).id);
+
+      const before = Date.now();
+      const res = await patch(doctor, completedId, 'completed');
+      expect(res.status).toBe(200);
+      expect(res.body.completedAt).toBeTruthy();
+      expect(new Date(res.body.completedAt).getTime()).toBeGreaterThanOrEqual(before);
+
+      const row = await prisma.appointment.findUniqueOrThrow({ where: { id: completedId } });
+      expect(row.completedAt).toBeInstanceOf(Date);
+
+      const cancelRes = await patch(doctor, cancelledId, 'cancelled');
+      expect(cancelRes.status).toBe(200);
+      const cancelledRow = await prisma.appointment.findUniqueOrThrow({ where: { id: cancelledId } });
+      expect(cancelledRow.completedAt).toBeNull();
+
+      // A second attempt to complete an already-completed appointment is
+      // refused by the conditional UPDATE, so completedAt cannot be
+      // overwritten by a replayed or racing request.
+      const replay = await patch(doctor, completedId, 'no_show');
+      expect(replay.status).toBe(409);
+      const unchangedRow = await prisma.appointment.findUniqueOrThrow({ where: { id: completedId } });
+      expect(unchangedRow.completedAt?.getTime()).toBe(row.completedAt!.getTime());
+    });
+
     it('lets exactly one of several concurrent transitions win', async () => {
       const doctor = await makeDoctor();
       const appointmentId = await book(patientOne, (await makeSlot(doctor, '2026-03-17T11:00:00.000Z')).id);

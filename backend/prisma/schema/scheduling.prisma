@@ -71,6 +71,13 @@ model Appointment {
   // several appointments over its life (re-booking after a cancellation).
   // Referral.resultingAppointmentId is the unique "current" pointer.
   referralId         String?
+  // Issue #494: set once, atomically with the status UPDATE that moves this
+  // appointment to `completed` (appointments/repositories updateStatusIfScheduled).
+  // Null on every pre-existing row and on rows never completed — no backfill.
+  // The consultation thread anchors its close window on this when present,
+  // falling back to Consultation.createdAt for older rows (consultations/
+  // services/access.ts assertThreadOpen).
+  completedAt        DateTime?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 

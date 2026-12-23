@@ -96,18 +96,22 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Unit tests
-        run: npm run test
-
-      - name: Integration tests (self-contained embedded Postgres — double-booking guarantee + end-to-end care-thread)
-        run: npm run test:integration
-
+      # Issue #455: one run per build. `npm run test:coverage` is
+      # `vitest run tests/unit tests/integration --coverage`, i.e. both suites,
+      # so `npm run test` and `npm run test:integration` running before it
+      # executed every test twice and paid for the slowest part (the per-file
+      # embedded Postgres start-up) twice as well. The step name says which
+      # suites it covers and vitest's reporter names the failing file, so a red
+      # build stays as readable as it was with three separate steps. The local
+      # scripts are unchanged: `npm test` is still unit only, and
+      # `npm run test:integration` still runs the integration suite alone.
+      #
       # Issue #346. Both suites in one vitest process, so the report is the
-      # union of what unit tests and integration tests each reach — a module
+      # union of what unit tests and integration tests each reach. A module
       # only exercised over HTTP still shows as covered. The per-module floors
       # are in vitest.config.mts; this step goes red when coverage of a
       # correctness-critical module drops below its recorded level.
-      - name: Coverage (unit + integration, merged)
+      - name: Tests (unit + integration, under coverage)
         run: npm run test:coverage
 
       # The browsable report (html + lcov + json-summary) outlives the run.

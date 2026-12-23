@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import type { Request, Response } from 'express';
 import * as paymentsService from '../services';
-import { walletLinkSchema, paymentHistoryQuerySchema, ledgerCsvQuerySchema, adminIntentListQuerySchema } from '../validation';
+import { walletLinkSchema, paymentHistoryQuerySchema, ledgerCsvQuerySchema, myPaymentHistoryCsvQuerySchema, adminIntentListQuerySchema } from '../validation';
 import { logger as rootLogger } from '../../../logger';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
@@ -165,6 +165,33 @@ export async function listMyPayments(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const filters = paymentHistoryQuerySchema.parse(req.query);
   res.status(200).json(await paymentsService.listMyPayments(req.user.id, filters));
+}
+
+/** GET /payments/mine.csv (issue #527). Same streaming shape as the
+ * facility ledger CSV below: authorises before any header goes out, writes
+ * a page at a time, honours backpressure, and aborts the connection on a
+ * mid-stream failure rather than trying to send a JSON error. */
+export async function exportMyPaymentHistoryCsv(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const filters = myPaymentHistoryCsvQuerySchema.parse(req.query);
+  const chunks = await paymentsService.openMyPaymentHistoryCsv(req.user.id, filters);
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="payment-history.csv"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  try {
+    for await (const chunk of chunks) {
+      if (res.destroyed) break;
+      if (!res.write(chunk)) await once(res, 'drain');
+    }
+    res.end();
+  } catch (err) {
+    (req.log ?? rootLogger).error({ err }, 'Patient payment history CSV export failed mid-stream');
+    res.destroy();
+  }
 }
 
 export async function listFacilityLedger(req: Request, res: Response) {

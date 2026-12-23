@@ -46,6 +46,17 @@ export async function bookSlot(actor: auditService.AuditActor, availabilitySlotI
   const patientProfile = await patientsService.resolveActingProfile(actor.userId, patientProfileId);
 
   return prisma.$transaction(async (tx) => {
+    // Issue #495: checked BEFORE the claim, inside the same transaction, so
+    // a paused doctor's slot is refused without ever touching the DB-level
+    // conditional UPDATE that is the actual double-booking guarantee (hard
+    // rule 2) — this is purely an earlier, cheaper exit, not a replacement
+    // for it.
+    const slotForFlagCheck = await availabilityService.getSlot(tx, availabilitySlotId);
+    if (!slotForFlagCheck) {
+      throw new HttpError('SLOT_NOT_FOUND', 'Slot not found.');
+    }
+    await doctorsService.assertAcceptingNewBookings(slotForFlagCheck.doctorProfileId, tx);
+
     const claimed = await availabilityService.claimOpenSlot(tx, availabilitySlotId);
     if (!claimed) {
       const slot = await availabilityService.getSlot(tx, availabilitySlotId);
@@ -111,6 +122,24 @@ export async function getAppointmentContextsForPatient(userId: string, patientPr
   const map = new Map<string, { doctorProfileId: string; date: Date }>();
   for (const appt of appointments) {
     map.set(appt.id, {
+      doctorProfileId: appt.doctorProfileId,
+      date: appt.availabilitySlot?.startTime ?? appt.createdAt,
+    });
+  }
+  return map;
+}
+
+/**
+ * Context for exactly the appointment ids given — one query (issue #476).
+ * Used to page consultations by the caller's profile id instead of loading
+ * every appointment the caller has ever had just to build an id->context map.
+ */
+export async function getAppointmentContextsByIds(appointmentIds: string[]) {
+  const appointments = await appointmentsRepo.findAppointmentsByIds(appointmentIds);
+  const map = new Map<string, { patientProfileId: string; doctorProfileId: string; date: Date }>();
+  for (const appt of appointments) {
+    map.set(appt.id, {
+      patientProfileId: appt.patientProfileId,
       doctorProfileId: appt.doctorProfileId,
       date: appt.availabilitySlot?.startTime ?? appt.createdAt,
     });

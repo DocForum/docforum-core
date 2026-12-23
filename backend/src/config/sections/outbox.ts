@@ -1,3 +1,5 @@
+import { positiveNumber } from '../helpers';
+
 // Transactional outbox dispatcher settings (issue #535). `src/jobs/
 // outbox-events.ts` used to hard-code every one of these; the jobs README
 // called it out as the one scheduler with "no env var and no startup run."
@@ -53,4 +55,7 @@ export const outbox = {
   retryMaxMs,
   /** Poll interval between dispatch ticks. */
   workerIntervalMs,
+  /** A pending event whose age reaches this many minutes counts as backlog in
+   * the admin overview (Phase 8, issue #505). */
+  pendingBacklogMinutes: positiveNumber(process.env.OUTBOX_PENDING_BACKLOG_MINUTES, 10),
 } as const;

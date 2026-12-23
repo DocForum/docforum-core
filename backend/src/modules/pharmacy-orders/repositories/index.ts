@@ -9,11 +9,32 @@ type DbClient = typeof prisma | Prisma.TransactionClient;
 // findFacilityProfileByUserId and findFacilityProfileById removed in
 // issue #318 — pharmacy-orders now calls facilitiesService directly.
 
-export function findFulfillmentRecordById(id: string) {
-  return prisma.fulfillmentRecord.findUnique({
+export function findFulfillmentRecordById(id: string, db: DbClient = prisma) {
+  return db.fulfillmentRecord.findUnique({
     where: { id },
     include: { items: { orderBy: { createdAt: 'asc' } }, facility: { select: { id: true, name: true } } },
   });
+}
+
+/** Issue #515: patient/timeout receipt confirmation, a conditional UPDATE on
+ * a fulfilled record that is still unconfirmed and within the window. */
+export function confirmFulfillmentRecordReceipt(
+  db: DbClient,
+  id: string,
+  windowStart: Date,
+  confirmedAt: Date,
+): Promise<boolean> {
+  return db.fulfillmentRecord
+    .updateMany({
+      where: {
+        id,
+        status: 'fulfilled',
+        confirmedAt: null,
+        updatedAt: { gte: windowStart },
+      },
+      data: { confirmedAt },
+    })
+    .then((result) => result.count === 1);
 }
 
 /** All fulfillment records for an order — used by the patient-facing summary

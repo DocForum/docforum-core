@@ -166,8 +166,10 @@ describe('distance-sorted eligible facilities (issue #74)', () => {
         'distanceKm',
         'facilityId',
         'name',
+        'openingHours',
         'price',
         'priceOnRequest',
+        'timeZone',
         'type',
       ]);
     }

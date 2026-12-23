@@ -142,8 +142,16 @@ export function findAppointmentDoctorContext(id: string) {
  * this is what makes the referral cascade (issue #67) at-most-once per
  * real transition, without relying on app-level checks.
  */
+/**
+ * Issue #494: `completedAt` is set in this same conditional UPDATE, never a
+ * separate write — a race between two callers can match the `scheduled` row
+ * at most once, so the timestamp is set exactly once alongside the status.
+ */
 export function updateStatusIfScheduled(db: DbClient, id: string, status: AppointmentStatus) {
-  return db.appointment.updateMany({ where: { id, status: 'scheduled' }, data: { status } });
+  return db.appointment.updateMany({
+    where: { id, status: 'scheduled' },
+    data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
+  });
 }
 
 /**
@@ -197,6 +205,24 @@ export function findScheduledAppointmentsInWindow(from: Date, to: Date) {
 /** Existence check for the account-deletion retention hold (issue #41). */
 export async function patientHasAppointments(patientProfileId: string): Promise<boolean> {
   return (await prisma.appointment.findFirst({ where: { patientProfileId }, select: { id: true } })) !== null;
+}
+
+/** Minimal context (patient, doctor, date) for exactly the appointment ids
+ * given — one query, regardless of how many appointments the caller has ever
+ * had (issue #476). Callers page consultations by profile id through the
+ * relation first, then ask for context for only that page's ids. */
+export function findAppointmentsByIds(ids: string[], db: DbClient = prisma) {
+  if (ids.length === 0) return Promise.resolve([]);
+  return db.appointment.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      patientProfileId: true,
+      doctorProfileId: true,
+      createdAt: true,
+      availabilitySlot: { select: { startTime: true } },
+    },
+  });
 }
 
 /** One keyset page of a patient's waitlist entries (issue #336). Waitlist
