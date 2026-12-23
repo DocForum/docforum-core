@@ -388,6 +388,8 @@ Documented in `.env.example` but not yet assigned to a section above:
 
 | Variable | Default | Unit | Required in production | Description |
 |---|---|---|---|---|
+| `LAB_ORDER_ROUTINE_REMINDER_DAYS` | `2` | days |  | Lab-order TTLs in days (issue #313): expiresAt is set at issuance from these, and the lab-order expiry sweep expires (and refunds) unfulfilled orders past it. |
+| `LAB_ORDER_URGENT_REMINDER_DAYS` | `1` | days |  | Lab-order TTLs in days (issue #313): expiresAt is set at issuance from these, and the lab-order expiry sweep expires (and refunds) unfulfilled orders past it. |
 | `NOTIFICATION_PRUNE_BATCH_SIZE` | `500` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_PRUNE_INTERVAL_SECONDS` | `3600` | seconds |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN` | `20` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
