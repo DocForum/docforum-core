@@ -37,7 +37,7 @@ export async function getDoctorProfileIdForCalendarFeedToken(token: string) {
 export async function updateMyDoctorProfile(
   userId: string,
   version: number,
-  input: { fullName?: string; timeZone?: string },
+  input: { fullName?: string; timeZone?: string; acceptingNewBookings?: boolean; languages?: string[] },
 ) {
   const current = await getMyDoctorProfile(userId);
   const profile = await doctorsRepo.updateDoctorProfile(current.id, version, input);
@@ -53,6 +53,7 @@ export async function listPublicDoctors(input: {
   specialty?: string;
   q?: string;
   symptom?: string;
+  language?: string;
   limit: number;
   cursor?: string;
   availableBefore?: Date;
@@ -89,6 +90,7 @@ export async function listPublicDoctors(input: {
     }
     ranked = await doctorsRepo.searchVerifiedDoctorIdsForSymptom({
       symptomId: symptom.id,
+      language: input.language ?? null,
       cursor: input.cursor ?? null,
       take: input.limit + 1,
       doctorIds: eligibleDoctorIds,
@@ -100,6 +102,7 @@ export async function listPublicDoctors(input: {
     ranked = await doctorsRepo.searchVerifiedDoctorIds({
       query: input.q ?? null,
       specialtySlug: input.specialty ?? null,
+      language: input.language ?? null,
       cursor: input.cursor ?? null,
       take: input.limit + 1,
       doctorIds: eligibleDoctorIds,
@@ -122,6 +125,7 @@ export async function listPublicDoctors(input: {
         id: doctor.id,
         fullName: doctor.fullName,
         specialties: doctor.specialties.map((assignment) => assignment.specialty),
+        languages: doctor.languages,
         nextAvailableAt: nextSlot ? nextSlot.toISOString() : null,
       }];
     }),
@@ -142,6 +146,8 @@ export async function getPublicDoctor(doctorProfileId: string) {
     id: doctor.id,
     fullName: doctor.fullName,
     specialties: doctor.specialties.map((assignment) => assignment.specialty),
+    languages: doctor.languages,
+    acceptingNewBookings: doctor.acceptingNewBookings,
     nextAvailableAt: nextSlot ? nextSlot.toISOString() : null,
   };
 }
@@ -288,6 +294,24 @@ export async function assertDoctorActive(doctorProfileId: string, db?: DbClient)
   return profile;
 }
 
+/**
+ * Issue #495: refuses direct booking of a doctor who has paused new
+ * bookings. Callers (appointments/services bookSlot) check this BEFORE
+ * claiming the slot, inside the same transaction as the claim — so the
+ * refusal never weakens the DB-level slot-claim guarantee, it only adds an
+ * earlier, cheaper exit. Explicit (named-doctor) referrals, follow-up
+ * bookings and rescheduling an existing appointment with the same doctor do
+ * NOT go through this check — see docs.d/495-doctor-pause-new-bookings.md
+ * for which paths are, and are not, affected.
+ */
+export async function assertAcceptingNewBookings(doctorProfileId: string, db: DbClient = prisma) {
+  const profile = await getDoctorProfileById(doctorProfileId, db);
+  if (!profile.acceptingNewBookings) {
+    throw new HttpError('DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS', 'This doctor is not currently accepting new bookings.');
+  }
+  return profile;
+}
+
 /** Throws 422 when `specialtyId` names no specialty in the catalog. Lets
  * callers (referral creation, issue #334) give a specific message instead of
  * relying on a foreign-key failure or a misleading downstream error. */
@@ -392,6 +416,7 @@ export interface VerificationQueueItem {
   ageSeconds: number;
   isDeactivated: boolean;
   deactivated: boolean;
+  acceptingNewBookings: boolean;
 }
 
 export function encodeQueueCursor(item: { createdAt: Date | string; id: string }): string {
@@ -453,6 +478,7 @@ export async function getVerificationQueue(filters: VerificationQueueFilters) {
       ageSeconds,
       isDeactivated,
       deactivated: isDeactivated,
+      acceptingNewBookings: p.acceptingNewBookings,
       _sortDate: p.createdAt,
     };
   });
@@ -480,6 +506,7 @@ export async function getVerificationQueue(filters: VerificationQueueFilters) {
       ageSeconds,
       isDeactivated,
       deactivated: isDeactivated,
+      acceptingNewBookings: s.doctorProfile.acceptingNewBookings,
       _sortDate: s.createdAt,
     };
   });

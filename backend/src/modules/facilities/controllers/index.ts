@@ -45,6 +45,8 @@ function serializeEligible(facility: facilitiesService.EligibleFacility) {
     // point is never part of this payload.
     address: facility.address,
     distanceKm: facility.distanceKm,
+    openingHours: facility.openingHours,
+    timeZone: facility.timeZone,
     priceOnRequest: facility.priceOnRequest,
     price: facility.price
       ? {

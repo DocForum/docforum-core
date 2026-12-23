@@ -920,6 +920,13 @@ export const ERROR_CATALOGUE = {
   // ---------------------------------------------------------------------------
   // Appointments
   // ---------------------------------------------------------------------------
+  DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS: {
+    status: 409,
+    module: 'appointments',
+    message: 'This doctor is not currently accepting new bookings.',
+    meaning: 'DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction.',
+    guidance: 'Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them.',
+  },
   SLOT_TAKEN: {
     status: 409,
     module: 'appointments',
@@ -1760,6 +1767,27 @@ export const ERROR_CATALOGUE = {
     meaning: 'No further updates are possible on a terminal record.',
     guidance: 'Re-read the record.',
   },
+  FULFILLMENT_NOT_FULFILLED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt can only be confirmed after the fulfillment record is fulfilled.',
+    meaning: 'The record is pending, in progress, partially fulfilled or rejected.',
+    guidance: 'Wait until every item under the record is dispensed before confirming receipt.',
+  },
+  FULFILLMENT_ALREADY_CONFIRMED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt for this fulfillment record has already been confirmed.',
+    meaning: 'Receipt confirmation is a one-shot transition.',
+    guidance: 'Re-read the record; no further confirmation is needed.',
+  },
+  FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'The receipt confirmation window has elapsed.',
+    meaning: 'The fulfilled record is older than ORDER_CONFIRMATION_WINDOW_HOURS.',
+    guidance: 'No patient confirmation is possible after the window; the expiry job auto-confirms it.',
+  },
   FULFILLMENT_REJECTED: {
     status: 409,
     module: 'pharmacy-orders',
@@ -2447,6 +2475,13 @@ export const ERROR_CATALOGUE = {
     message: 'Feature flag not found.',
     meaning: 'No feature flag matches the identifier.',
     guidance: 'Check the flag key.',
+  },
+  FLAG_IN_USE: {
+    status: 409,
+    module: 'flags',
+    message: 'This feature flag is still referenced in code and cannot be deleted.',
+    meaning: 'The flag key is on the exported list of code-referenced flags.',
+    guidance: 'Stop referencing the flag in code before deleting it.',
   },
   METRICS_UNAVAILABLE: {
     status: 503,

@@ -1,5 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createReadinessChecker, type ReadinessChecks } from '../../src/health/readiness';
+import { beginShutdown, resetShutdownStateForTests } from '../../src/health/shutdown';
+
+afterEach(() => {
+  resetShutdownStateForTests();
+});
 
 function checks(overrides: Partial<ReadinessChecks> = {}): ReadinessChecks {
   return {
@@ -51,5 +56,29 @@ describe('readiness checks', () => {
     await getReadiness();
     await getReadiness();
     expect(database).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports not_ready with shutdown draining during shutdown and bypasses the cache (issue #546)', async () => {
+    const database = vi.fn(async () => {});
+    const getReadiness = createReadinessChecker(checks({ database }), 3_000);
+
+    await expect(getReadiness()).resolves.toMatchObject({
+      status: 'ready',
+      checks: { shutdown: 'ok' },
+    });
+
+    beginShutdown();
+
+    await expect(getReadiness()).resolves.toMatchObject({
+      status: 'not_ready',
+      checks: { shutdown: 'draining' },
+    });
+    // A second poll right after must also bypass the cache and keep reporting
+    // draining, so the load balancer cannot see a stale ready result.
+    await expect(getReadiness()).resolves.toMatchObject({
+      status: 'not_ready',
+      checks: { shutdown: 'draining' },
+    });
+    expect(database).toHaveBeenCalledTimes(3);
   });
 });

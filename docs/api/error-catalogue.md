@@ -183,6 +183,7 @@ This page is generated — edit the catalogue and run
 | `APPOINTMENT_NOT_SCHEDULED` | 409 | The appointment already reached a terminal or in-progress state. | Re-read the appointment; no further transition is possible from here. |
 | `APPOINTMENT_NOT_STARTED` | 409 | The slot has not started, or the appointment has no slot to time against. | Wait until the slot start time. |
 | `APPOINTMENT_NOT_YOURS` | 403 | The caller is not the patient or treating doctor for this appointment. | Use the account that owns the appointment. |
+| `DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS` | 409 | DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction. | Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them. |
 | `NEW_SLOT_NOT_FOUND` | 404 | The reschedule target slot does not exist. | Check the new slot id and list availability again. |
 | `NO_OPEN_SLOTS` | 404 | There is currently no open future slot to book. | Retry later or choose another doctor. |
 | `ORDERS_WRONG_APPOINTMENT` | 403 | The acting doctor is not the appointment’s treating doctor. | Use the treating doctor’s account. |
@@ -321,11 +322,14 @@ This page is generated — edit the catalogue and run
 |---|---|---|---|
 | `DUPLICATE_ITEMS` | 400 | The same item id appears more than once. | Send each item once, with its total dispensed quantity. |
 | `FACILITY_ONLY` | 403 | The route is facility-only. | Use a facility account. |
+| `FULFILLMENT_ALREADY_CONFIRMED` | 409 | Receipt confirmation is a one-shot transition. | Re-read the record; no further confirmation is needed. |
+| `FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED` | 409 | The fulfilled record is older than ORDER_CONFIRMATION_WINDOW_HOURS. | No patient confirmation is possible after the window; the expiry job auto-confirms it. |
 | `FULFILLMENT_FORBIDDEN` | 403 | The caller is not the facility, patient or doctor the record is visible to. | Use a participating account. |
 | `FULFILLMENT_ITEM_ALREADY_UPDATED` | 409 | The item’s dispensed state changed concurrently. | Re-read the record and retry only if the change still applies. |
 | `FULFILLMENT_ITEM_DISPENSED_ELSEWHERE` | 409 | A unique (order, item) constraint prevents double dispensing. | Do not dispense this item; it is already covered. |
 | `FULFILLMENT_ITEM_NOT_ROUTED` | 404 | The item does not belong to the named fulfillment record. | Refresh the record’s item list. |
 | `FULFILLMENT_NOT_FOUND` | 404 | No fulfillment record matches the identifier for this caller. | Refresh the facility queue. |
+| `FULFILLMENT_NOT_FULFILLED` | 409 | The record is pending, in progress, partially fulfilled or rejected. | Wait until every item under the record is dispensed before confirming receipt. |
 | `FULFILLMENT_NOT_YOURS` | 403 | Facilities see and write only their own fulfillment records (hard rule 5). | Use the facility the order was routed to. |
 | `FULFILLMENT_ORDER_REFERENCE_MISSING` | 500 | The record violates the typed-order-FK invariant. | Report this with the request id; it is a server-side data problem. |
 | `FULFILLMENT_PARTIAL_ONLY` | 409 | A record with dispensed items cannot be marked fully fulfilled directly. | Let the derived item state drive fulfillment. |
@@ -453,6 +457,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `FLAG_IN_USE` | 409 | The flag key is on the exported list of code-referenced flags. | Stop referencing the flag in code before deleting it. |
 | `FLAG_NOT_FOUND` | 404 | No feature flag matches the identifier. | Check the flag key. |
 
 ## Metrics

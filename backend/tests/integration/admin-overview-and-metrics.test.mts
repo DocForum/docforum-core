@@ -8,7 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import EmbeddedPostgres from 'embedded-postgres';
-import { appointmentFactory, availabilitySlotFactory, doctorProfileFactory, userFactory } from '../factories/index.js';
+import {
+  appointmentFactory,
+  availabilitySlotFactory,
+  doctorProfileFactory,
+  referralFactory,
+  userFactory,
+} from '../factories/index.js';
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PORT = 5489;
@@ -167,6 +173,13 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
         .set('Authorization', `Bearer ${adminToken}`);
       expect(tooWideRes.status).toBe(400);
     });
+
+    it('rejects an unknown bucket value with 400', async () => {
+      const res = await request(app)
+        .get('/admin/metrics?from=2026-09-01T00:00:00.000Z&to=2026-09-15T00:00:00.000Z&bucket=day')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(400);
+    });
   });
 
   describe('GET /admin/overview', () => {
@@ -188,6 +201,26 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
         count: 0,
         oldestAgeSeconds: null,
         drillDownPath: '/doctors?verificationStatus=pending',
+      });
+
+      const referralSection = res.body.sections.find((s: any) => s.key === 'referrals-pending-too-long');
+      expect(referralSection).toEqual({
+        key: 'referrals-pending-too-long',
+        label: 'Referrals pending too long',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/admin/referrals?status=pending',
+      });
+
+      const disputeSection = res.body.sections.find((s: any) => s.key === 'open-order-disputes');
+      expect(disputeSection).toEqual({
+        key: 'open-order-disputes',
+        label: 'Open order disputes',
+        status: 'ok',
+        count: 0,
+        oldestAgeSeconds: null,
+        drillDownPath: '/admin/disputes',
       });
     });
 
@@ -275,6 +308,99 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
       expect(responseString).not.toContain(secretDoctorName);
       expect(responseString).not.toContain(secretDoctorEmail);
       expect(responseString).not.toContain(u1.id);
+    });
+
+    it('counts stale pending referrals and open disputes by age and leaks no identifiers', async () => {
+      const overviewTime = new Date(FIXED_NOW.getTime() + 300_000);
+      vi.setSystemTime(overviewTime);
+
+      async function createReferral(status: 'pending' | 'accepted', updatedAt: Date) {
+        const slot = await prisma.availabilitySlot.create({
+          data: availabilitySlotFactory(testDoctorProfileId, {
+            startTime: new Date(updatedAt.getTime() + 60_000),
+            endTime: new Date(updatedAt.getTime() + 30 * 60_000),
+            status: 'booked',
+          }),
+        });
+        const appointment = await prisma.appointment.create({
+          data: appointmentFactory(testPatientProfileId, testDoctorProfileId, slot.id, { status: 'completed' }),
+        });
+        const consultation = await prisma.consultation.create({ data: { appointmentId: appointment.id } });
+        const referral = await prisma.referral.create({
+          data: referralFactory(testPatientProfileId, consultation.id, testDoctorProfileId, testDoctorProfileId, {
+            status,
+            createdAt: updatedAt,
+            updatedAt,
+          }),
+        });
+        return referral.id;
+      }
+
+      // Threshold is REFERRAL_PENDING_STALE_DAYS (default 5 days); age uses updatedAt.
+      const staleOldId = await createReferral('pending', new Date(overviewTime.getTime() - 8 * 86_400_000));
+      const staleNewerId = await createReferral('pending', new Date(overviewTime.getTime() - 6 * 86_400_000));
+      await createReferral('pending', new Date(overviewTime.getTime() - 4 * 86_400_000));
+      await createReferral('accepted', new Date(overviewTime.getTime() - 10 * 86_400_000));
+
+      async function createDispute(status: 'pending' | 'resolved', createdAt: Date) {
+        const order = await prisma.order.create({
+          data: { orderType: 'pharmacy', patientProfileId: testPatientProfileId },
+        });
+        const dispute = await prisma.orderDispute.create({
+          data: {
+            orderId: order.id,
+            patientProfileId: testPatientProfileId,
+            reason: `fixture dispute ${order.id}`,
+            status,
+            createdAt,
+            updatedAt: createdAt,
+          },
+        });
+        return { disputeId: dispute.id, orderId: order.id };
+      }
+
+      const pendingOld = await createDispute('pending', new Date(overviewTime.getTime() - 36 * 3_600_000));
+      await createDispute('pending', new Date(overviewTime.getTime() - 10 * 3_600_000));
+      await createDispute('resolved', new Date(overviewTime.getTime() - 72 * 3_600_000));
+
+      const res = await request(app)
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.generatedAt).toBe(overviewTime.toISOString());
+
+      const referralSection = res.body.sections.find((s: any) => s.key === 'referrals-pending-too-long');
+      expect(referralSection).toEqual({
+        key: 'referrals-pending-too-long',
+        label: 'Referrals pending too long',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 8 * 86_400,
+        drillDownPath: '/admin/referrals?status=pending',
+      });
+
+      const disputeSection = res.body.sections.find((s: any) => s.key === 'open-order-disputes');
+      expect(disputeSection).toEqual({
+        key: 'open-order-disputes',
+        label: 'Open order disputes',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 36 * 3_600,
+        drillDownPath: '/admin/disputes',
+      });
+
+      const responseString = JSON.stringify(res.body);
+      for (const value of [
+        staleOldId,
+        staleNewerId,
+        pendingOld.disputeId,
+        pendingOld.orderId,
+        testPatientProfileId,
+      ]) {
+        expect(responseString).not.toContain(value);
+      }
+      expect(responseString).not.toContain('fixture dispute');
     });
   });
 
@@ -481,6 +607,149 @@ describe('admin overview and success metrics endpoints (issue #359)', () => {
       expect(responseText).not.toContain(testDoctorProfileId);
       expect(responseText).not.toContain('appointment');
       expect(responseText).not.toContain('patient');
+    });
+  });
+
+  describe('GET /admin/overview outbox backlog (Phase 8, issue #505)', () => {
+    it('counts dead letters and stale pending events with the oldest age, and never leaks payloads or lastError', async () => {
+      const { resetAdminOverviewCache } = await import('../../src/admin-overview-sections.js');
+      const now = new Date(FIXED_NOW.getTime() + 300_000);
+      vi.setSystemTime(now);
+      resetAdminOverviewCache();
+
+      const secretPayload = 'SENSITIVE-OUTBOX-PAYLOAD';
+      const secretError = 'SENSITIVE-LAST-ERROR-TEXT';
+      await prisma.outboxEvent.createMany({
+        data: [
+          {
+            type: 'order.fulfilled',
+            payload: { note: secretPayload },
+            status: 'dead',
+            attempts: 5,
+            lastError: secretError,
+            createdAt: new Date(now.getTime() - 7200 * 1000),
+            deadLetteredAt: new Date(now.getTime() - 7000 * 1000),
+          },
+          {
+            type: 'appointment.booked',
+            payload: { note: secretPayload },
+            status: 'pending',
+            createdAt: new Date(now.getTime() - 900 * 1000),
+            availableAt: new Date(now.getTime() - 900 * 1000),
+          },
+          {
+            type: 'appointment.booked',
+            payload: { note: 'fresh' },
+            status: 'pending',
+            createdAt: new Date(now.getTime() - 60 * 1000),
+            availableAt: new Date(now.getTime() - 60 * 1000),
+          },
+          {
+            type: 'appointment.booked',
+            payload: { note: 'processed' },
+            status: 'processed',
+            attempts: 1,
+            createdAt: new Date(now.getTime() - 9000 * 1000),
+            processedAt: new Date(now.getTime() - 8000 * 1000),
+            lastError: secretError,
+          },
+        ],
+      });
+
+      const res = await request(app)
+        .get('/admin/overview')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.generatedAt).toBe(now.toISOString());
+
+      const outbox = res.body.sections.find((section: any) => section.key === 'outbox-backlog');
+      expect(outbox).toEqual({
+        key: 'outbox-backlog',
+        label: 'Outbox backlog and dead letters',
+        status: 'ok',
+        count: 2,
+        oldestAgeSeconds: 7200,
+        drillDownPath: '/admin/outbox/dead-letters',
+      });
+
+      const text = JSON.stringify(res.body);
+      expect(text).not.toContain(secretPayload);
+      expect(text).not.toContain(secretError);
+      expect(text).not.toContain('appointment.booked');
+    });
+  });
+
+  describe('GET /admin/metrics buckets (Phase 8, issue #513)', () => {
+    async function seedEligible(day: string, status: 'completed' | 'no_show') {
+      const slotStart = new Date(`2026-06-${day}T10:00:00.000Z`);
+      const slot = await prisma.availabilitySlot.create({
+        data: availabilitySlotFactory(testDoctorProfileId, {
+          startTime: slotStart,
+          endTime: new Date(slotStart.getTime() + 30 * 60_000),
+          status: 'booked',
+        }),
+      });
+      await prisma.appointment.create({
+        data: {
+          ...appointmentFactory(testPatientProfileId, testDoctorProfileId, slot.id, { status }),
+          createdAt: new Date(slotStart.getTime() - 24 * 60 * 60 * 1000),
+        },
+      });
+    }
+
+    it('returns weekly buckets with partial edges and independent suppression', async () => {
+      // Week 2026-06-01 (Monday): 5 eligible (1 no_show) -> available.
+      await seedEligible('02', 'completed');
+      await seedEligible('03', 'completed');
+      await seedEligible('04', 'completed');
+      await seedEligible('05', 'completed');
+      await seedEligible('06', 'no_show');
+      // Week 2026-06-08: 2 eligible -> suppressed independently.
+      await seedEligible('09', 'completed');
+      await seedEligible('10', 'no_show');
+
+      const from = '2026-06-02T00:00:00.000Z';
+      const to = '2026-06-20T00:00:00.000Z';
+      const res = await request(app)
+        .get(`/admin/metrics?from=${from}&to=${to}&bucket=week`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.window).toEqual({ from, to, timeZone: 'UTC' });
+      expect(res.body.metrics.noShowRate).toEqual({ status: 'available', value: 2 / 7, numerator: 2, denominator: 7 });
+      expect(res.body.bucketing).toEqual({ unit: 'week', timeZone: 'UTC', weekStartsOn: 'monday' });
+      expect(res.body.buckets).toHaveLength(3);
+      expect(res.body.buckets.map(({ start, end, partial }: any) => ({ start, end, partial }))).toEqual([
+        { start: '2026-06-01T00:00:00.000Z', end: '2026-06-08T00:00:00.000Z', partial: true },
+        { start: '2026-06-08T00:00:00.000Z', end: '2026-06-15T00:00:00.000Z', partial: false },
+        { start: '2026-06-15T00:00:00.000Z', end: '2026-06-22T00:00:00.000Z', partial: true },
+      ]);
+
+      expect(res.body.buckets[0].metrics.noShowRate).toEqual({ status: 'available', value: 0.2, numerator: 1, denominator: 5 });
+      expect(res.body.buckets[0].metrics.bookingLeadTimeDays).toMatchObject({ status: 'available', value: 1, denominator: 5 });
+      expect(res.body.buckets[1].metrics.noShowRate).toEqual({ status: 'suppressed', value: null, numerator: null, denominator: null });
+      expect(res.body.buckets[1].metrics.bookingLeadTimeDays).toMatchObject({ status: 'suppressed', value: null, denominator: null });
+      expect(res.body.buckets[2].metrics.noShowRate).toEqual({ status: 'suppressed', value: null, numerator: null, denominator: null });
+    });
+
+    it('returns UTC calendar month buckets across partial edges', async () => {
+      const from = '2026-05-15T00:00:00.000Z';
+      const to = '2026-07-10T00:00:00.000Z';
+      const res = await request(app)
+        .get(`/admin/metrics?from=${from}&to=${to}&bucket=month`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.bucketing).toEqual({ unit: 'month', timeZone: 'UTC' });
+      expect(res.body.buckets).toHaveLength(3);
+      expect(res.body.buckets.map(({ start, end, partial }: any) => ({ start, end, partial }))).toEqual([
+        { start: '2026-05-01T00:00:00.000Z', end: '2026-06-01T00:00:00.000Z', partial: true },
+        { start: '2026-06-01T00:00:00.000Z', end: '2026-07-01T00:00:00.000Z', partial: false },
+        { start: '2026-07-01T00:00:00.000Z', end: '2026-08-01T00:00:00.000Z', partial: true },
+      ]);
+      expect(res.body.buckets[0].metrics.noShowRate.status).toBe('suppressed');
+      expect(res.body.buckets[1].metrics.noShowRate).toEqual({ status: 'available', value: 2 / 7, numerator: 2, denominator: 7 });
+      expect(res.body.buckets[2].metrics.noShowRate.status).toBe('suppressed');
     });
   });
 });

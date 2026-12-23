@@ -274,3 +274,137 @@ describe('slot generation input guard rails (issue #288)', () => {
     expect(slotsNum[0].startTime.toISOString()).toBe('2026-11-25T10:00:00.000Z');
   });
 });
+
+describe('HH:MM slot-generation windows (issue #492)', () => {
+  const base = { date: '2027-01-12', slotLengthMinutes: 30 };
+  const build = (window: Record<string, unknown>, timeZone = 'UTC', slotLengthMinutes = 30) =>
+    buildSlotRanges({ doctorProfileId: 'doc-test', date: base.date, slotLengthMinutes, timeZone, ...window });
+  const iso = (slots: ReturnType<typeof buildSlotRanges>) =>
+    slots.map((slot) => [slot.startTime.toISOString(), slot.endTime.toISOString()]);
+
+  describe('generateSlotsSchema', () => {
+    it('accepts startTime/endTime on a 5-minute grid', () => {
+      const parsed = generateSlotsSchema.parse({ ...base, startTime: '08:30', endTime: '12:30' });
+      expect(parsed.startTime).toBe('08:30');
+      expect(parsed.endTime).toBe('12:30');
+      expect(parsed.startHour).toBeUndefined();
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '13:15', endTime: '17:15', slotLengthMinutes: 15 }))
+        .not.toThrow();
+    });
+
+    it('still accepts the whole-hour fields on their own', () => {
+      const parsed = generateSlotsSchema.parse({ ...base, startHour: 9, endHour: 17 });
+      expect(parsed).toMatchObject({ startHour: 9, endHour: 17 });
+    });
+
+    it('rejects a body that sends both forms, including a mixed pair', () => {
+      expect(() => generateSlotsSchema.parse({ ...base, startHour: 8, endHour: 12, startTime: '08:30', endTime: '12:30' }))
+        .toThrow('Send either startHour/endHour or startTime/endTime, not both.');
+      expect(() => generateSlotsSchema.parse({ ...base, startHour: 8, endTime: '12:30' }))
+        .toThrow('Send either startHour/endHour or startTime/endTime, not both.');
+    });
+
+    it('rejects half a pair or no window at all', () => {
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:30' })).toThrow('startTime and endTime must be sent together.');
+      expect(() => generateSlotsSchema.parse({ ...base, endTime: '12:30' })).toThrow('startTime and endTime must be sent together.');
+      expect(() => generateSlotsSchema.parse({ ...base, startHour: 9 })).toThrow('Send startHour and endHour, or startTime and endTime.');
+      expect(() => generateSlotsSchema.parse(base)).toThrow('Send startHour and endHour, or startTime and endTime.');
+    });
+
+    it('rejects minutes that are not a multiple of 5 and malformed times', () => {
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:32', endTime: '12:30' })).toThrow(/multiple of 5/);
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:30', endTime: '12:31' })).toThrow(/multiple of 5/);
+      for (const bad of ['8:30', '24:00', '23:60', '0830', '']) {
+        expect(() => generateSlotsSchema.parse({ ...base, startTime: bad, endTime: '24:00' })).toThrow();
+      }
+      for (const bad of ['24:05', '25:00', '12:3']) {
+        expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:00', endTime: bad })).toThrow();
+      }
+    });
+
+    it('allows 24:00 as the end of day but not 00:00', () => {
+      expect(generateSlotsSchema.parse({ ...base, startTime: '22:00', endTime: '24:00' }).endTime).toBe('24:00');
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '00:00', endTime: '00:00' }))
+        .toThrow('endTime cannot be 00:00; use 24:00 for end of day.');
+    });
+
+    it('keeps the start-before-end and divisibility rules in minutes', () => {
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '12:30', endTime: '08:30' })).toThrow('startTime must be before endTime.');
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:30', endTime: '08:30' })).toThrow('startTime must be before endTime.');
+      // 08:30-09:15 is 45 minutes; 30 does not divide it.
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:30', endTime: '09:15' }))
+        .toThrow('Window duration must be cleanly divisible by slotLengthMinutes.');
+      expect(() => generateSlotsSchema.parse({ ...base, startTime: '08:30', endTime: '09:15', slotLengthMinutes: 15 })).not.toThrow();
+    });
+  });
+
+  describe('buildSlotRanges', () => {
+    it('builds an 08:30-12:30 window in UTC and in a fixed-offset zone', () => {
+      const utc = build({ startTime: '08:30', endTime: '12:30' });
+      expect(utc).toHaveLength(8);
+      expect(utc[0].startTime.toISOString()).toBe('2027-01-12T08:30:00.000Z');
+      expect(utc[7].endTime.toISOString()).toBe('2027-01-12T12:30:00.000Z');
+
+      const lagos = build({ startTime: '08:30', endTime: '12:30' }, 'Africa/Lagos');
+      expect(lagos[0].startTime.toISOString()).toBe('2027-01-12T07:30:00.000Z');
+      expect(lagos[7].endTime.toISOString()).toBe('2027-01-12T11:30:00.000Z');
+
+      // A zone with a half-hour offset: India is UTC+5:30.
+      const kolkata = build({ startTime: '13:15', endTime: '14:15' }, 'Asia/Kolkata', 15);
+      expect(iso(kolkata)[0]).toEqual(['2027-01-12T07:45:00.000Z', '2027-01-12T08:00:00.000Z']);
+      expect(kolkata).toHaveLength(4);
+    });
+
+    it('produces exactly the same slots for the old hour shape and the equivalent HH:MM shape', () => {
+      for (const timeZone of ['UTC', 'Africa/Lagos', 'America/New_York', 'Europe/London']) {
+        expect(build({ startTime: '09:00', endTime: '17:00' }, timeZone)).toEqual(build({ startHour: 9, endHour: 17 }, timeZone));
+        expect(build({ startTime: '00:00', endTime: '24:00' }, timeZone, 60)).toEqual(build({ startHour: 0, endHour: 24 }, timeZone, 60));
+      }
+    });
+
+    it('treats 24:00 as midnight at the end of the day', () => {
+      const slots = build({ startTime: '23:00', endTime: '24:00' });
+      expect(iso(slots)).toEqual([
+        ['2027-01-12T23:00:00.000Z', '2027-01-12T23:30:00.000Z'],
+        ['2027-01-12T23:30:00.000Z', '2027-01-13T00:00:00.000Z'],
+      ]);
+    });
+
+    it('shortens a window that spans the spring-forward gap (America/New_York, 2027-03-14)', () => {
+      // Clocks jump 02:00 EST -> 03:00 EDT, so local 01:30-03:30 is one real hour.
+      const slots = buildSlotRanges({
+        doctorProfileId: 'doc-test', date: '2027-03-14', startTime: '01:30', endTime: '03:30', slotLengthMinutes: 30, timeZone: 'America/New_York',
+      });
+      expect(iso(slots)).toEqual([
+        ['2027-03-14T06:30:00.000Z', '2027-03-14T07:00:00.000Z'],
+        ['2027-03-14T07:00:00.000Z', '2027-03-14T07:30:00.000Z'],
+      ]);
+    });
+
+    it('lengthens a window that spans the fall-back hour (Europe/London, 2027-10-31)', () => {
+      // Clocks go back 02:00 BST -> 01:00 GMT, so local 00:30-02:30 is three real hours.
+      const slots = buildSlotRanges({
+        doctorProfileId: 'doc-test', date: '2027-10-31', startTime: '00:30', endTime: '02:30', slotLengthMinutes: 30, timeZone: 'Europe/London',
+      });
+      expect(slots).toHaveLength(6);
+      expect(slots[0].startTime.toISOString()).toBe('2027-10-30T23:30:00.000Z');
+      expect(slots[5].endTime.toISOString()).toBe('2027-10-31T02:30:00.000Z');
+    });
+
+    it('skips HH:MM slots that already started when generating for today', () => {
+      const slots = buildSlotRanges({
+        doctorProfileId: 'doc-test', date: '2026-11-20', startTime: '09:30', endTime: '11:30', slotLengthMinutes: 30, timeZone: 'UTC',
+        skipBefore: new Date('2026-11-20T10:15:00.000Z'),
+      });
+      expect(slots.map((slot) => slot.startTime.toISOString())).toEqual(['2026-11-20T10:30:00.000Z', '2026-11-20T11:00:00.000Z']);
+    });
+
+    it('rejects mixed, partial or inverted HH:MM windows directly', () => {
+      expect(() => build({ startHour: 8, endTime: '12:30' })).toThrow('Send either startHour/endHour or startTime/endTime, not both.');
+      expect(() => build({ startTime: '08:30' })).toThrow('startTime must be before endTime, both within 00:00-24:00.');
+      expect(() => build({ startTime: '12:30', endTime: '08:30' })).toThrow('startTime must be before endTime, both within 00:00-24:00.');
+      expect(() => build({ startTime: '24:00', endTime: '24:00' })).toThrow('startTime must be before endTime, both within 00:00-24:00.');
+      expect(() => build({ startTime: '08:30', endTime: '25:00' })).toThrow('startTime must be before endTime, both within 00:00-24:00.');
+    });
+  });
+});

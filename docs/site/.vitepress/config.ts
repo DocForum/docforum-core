@@ -39,6 +39,7 @@ export default defineConfig({
       { text: 'Architecture', link: '/architecture/overview' },
       { text: 'API', link: '/api/reference' },
       { text: 'Roadmap', link: '/roadmap/core' },
+      { text: 'Glossary', link: '/glossary' },
       { text: 'Runbooks', link: '/runbooks/escrow-event-alerts' },
       { text: 'Repos', link: '/repos/core' },
     ],
@@ -104,6 +105,7 @@ export default defineConfig({
           text: 'Operator runbooks',
           items: [
             { text: 'Escrow event alerts', link: '/runbooks/escrow-event-alerts' },
+            { text: 'Outbox dead letters', link: '/runbooks/outbox-dead-letters' },
           ],
         },
       ],

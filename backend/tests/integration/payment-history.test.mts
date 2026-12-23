@@ -183,4 +183,41 @@ describe('payment history and facility ledger APIs', () => {
     expect((await request(app).get('/payments/mine?unknown=true').set('Authorization', `Bearer ${patientA.token}`)).status).toBe(400);
     expect((await request(app).get('/payments/mine?from=2026-10-20&to=2026-10-19').set('Authorization', `Bearer ${patientA.token}`)).status).toBe(400);
   });
+
+  // Issue #527: the CSV download of the same /payments/mine data.
+  describe('GET /payments/mine.csv', () => {
+    it('streams a header and one row per payment, with the facility name and asset decimal amount', async () => {
+      const res = await request(app).get('/payments/mine.csv').set('Authorization', `Bearer ${patientA.token}`);
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/text\/csv/);
+      expect(res.headers['content-disposition']).toContain('attachment; filename="payment-history.csv"');
+
+      const lines = res.text.trim().split('\r\n');
+      expect(lines[0]).toBe('date,status,amount,asset,order_type,order_id,facility_name,transaction_hash');
+      // patientA has 3 fixture rows (escrowed/released/refunded), newest first.
+      expect(lines.length).toBe(4);
+      const refundedRow = lines[1].split(',');
+      expect(refundedRow[1]).toBe('refunded');
+      expect(refundedRow[2]).toBe('0.0000030'); // 30 stroops at 7 decimals
+      expect(refundedRow[3]).toBe('XLM');
+      expect(refundedRow[4]).toBe('lab_order');
+      expect(refundedRow[6]).toBe('payment-history-facility-a');
+    });
+
+    it('applies the same status/from/to filters as the JSON endpoint', async () => {
+      const res = await request(app).get('/payments/mine.csv?status=escrowed').set('Authorization', `Bearer ${patientA.token}`);
+      expect(res.status).toBe(200);
+      const lines = res.text.trim().split('\r\n');
+      expect(lines.length).toBe(2); // header + the one escrowed row
+      expect(lines[1]).toContain('escrowed');
+    });
+
+    it('is ownership-scoped and role-gated the same as GET /payments/mine', async () => {
+      const otherPatient = await request(app).get('/payments/mine.csv').set('Authorization', `Bearer ${patientB.token}`);
+      expect(otherPatient.text.trim().split('\r\n')).toHaveLength(2); // header + patientB's one fixture row
+
+      const forbidden = await request(app).get('/payments/mine.csv').set('Authorization', `Bearer ${facilityA.token}`);
+      expect(forbidden.status).toBe(403);
+    });
+  });
 });

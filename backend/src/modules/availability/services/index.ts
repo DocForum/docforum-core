@@ -1,3 +1,4 @@
+import { prisma } from '../../../db/prisma-client';
 import { HttpError } from '../../../http-error';
 import { config } from '../../../config';
 import * as availabilityRepo from '../repositories';
@@ -93,8 +94,12 @@ export interface GenerateSlotsInput {
    *   The doctor's local wall-clock hours are interpreted in this zone.
    *   If omitted, defaults to UTC (backward-compatible). */
   timeZone?: string;
-  startHour: number; // 0-23, local wall-clock
-  endHour: number; // 0-23, local wall-clock, exclusive
+  /** Window as whole local hours (0-23 start, 1-24 exclusive end), or ... */
+  startHour?: number;
+  endHour?: number;
+  /** ... as local `HH:MM` (minutes a multiple of 5; `24:00` ends the day). Issue #492. */
+  startTime?: string;
+  endTime?: string;
   slotLengthMinutes: number;
 }
 
@@ -150,6 +155,116 @@ export async function generateSlots(input: GenerateSlotsInput) {
     }
     throw error;
   }
+}
+
+export interface GenerateSlotsBatchInput {
+  doctorProfileId: string;
+  /** At most 31 unique ISO dates (issue #493) — not a recurrence engine,
+   * the same single-day rules applied to an explicit list. */
+  dates: string[];
+  timeZone?: string;
+  startHour: number;
+  endHour: number;
+  slotLengthMinutes: number;
+}
+
+export interface GenerateSlotsBatchDateResult {
+  date: string;
+  created: number;
+  skippedOverlapping: number;
+  /** Whether a closure removed any slot(s) for this date — the whole date
+   * is skipped only when a closure covers all of it; a partial overlap
+   * still creates the open portion. */
+  skippedClosed: boolean;
+  skipped: number;
+}
+
+/**
+ * Generates the same slot window across several dates (issue #493). Each
+ * date gets its own per-date result rather than failing the whole batch — a
+ * closure covering one date, or a date that overlaps already-existing
+ * slots, is skipped and reported, not an error. A date that is in the past
+ * or beyond the generation horizon DOES fail the whole batch (400), since
+ * that is a request error, not a per-date scheduling conflict.
+ *
+ * The slots this call actually creates are inserted in one transaction, so
+ * a DB failure partway through leaves nothing half-written; the read-only
+ * planning (closure lookup, existing-slot lookup) happens outside it, same
+ * as the single-day path.
+ */
+export async function generateSlotsBatch(
+  input: GenerateSlotsBatchInput,
+): Promise<{ results: GenerateSlotsBatchDateResult[] }> {
+  const { doctorProfileId, dates, startHour, endHour, slotLengthMinutes } = input;
+  const timeZone = input.timeZone ?? 'UTC';
+  const now = new Date();
+
+  // Every date is validated up front: a past or beyond-horizon date is a
+  // client error for the whole request, not a per-date skip.
+  for (const date of dates) {
+    validateSlotGenerationDate(date, timeZone, now);
+  }
+
+  const perDate = dates.map((date) => {
+    let proposed: ReturnType<typeof buildSlotRanges>;
+    try {
+      proposed = buildSlotRanges({ doctorProfileId, date, startHour, endHour, slotLengthMinutes, timeZone, skipBefore: now });
+    } catch (error) {
+      throw new HttpError(
+        'INVALID_SLOT_GENERATION',
+        error instanceof Error ? error.message : 'Invalid slot-generation input.',
+      );
+    }
+    return { date, proposed };
+  });
+
+  const allProposed = perDate.flatMap((d) => d.proposed);
+  if (allProposed.length === 0) {
+    return { results: dates.map((date) => ({ date, created: 0, skippedOverlapping: 0, skippedClosed: false, skipped: 0 })) };
+  }
+
+  const rangeStart = allProposed.reduce((min, slot) => (slot.startTime < min ? slot.startTime : min), allProposed[0].startTime);
+  const rangeEnd = allProposed.reduce((max, slot) => (slot.endTime > max ? slot.endTime : max), allProposed[0].endTime);
+
+  const [closureWindows, existing] = await Promise.all([
+    findApplicableClosureWindows(rangeStart, rangeEnd),
+    availabilityRepo.findExistingSlotRanges(doctorProfileId, rangeStart, rangeEnd),
+  ]);
+
+  const acceptedRows: { doctorProfileId: string; startTime: Date; endTime: Date }[] = [];
+  const results: GenerateSlotsBatchDateResult[] = perDate.map(({ date, proposed }) => {
+    const openSlots = excludeClosedSlots(proposed, closureWindows);
+    const skippedClosed = openSlots.length < proposed.length;
+    const notOverlapping = openSlots.filter(
+      (slot) =>
+        !existing.some((row) => slot.startTime < row.endTime && slot.endTime > row.startTime) &&
+        !acceptedRows.some((row) => slot.startTime < row.endTime && slot.endTime > row.startTime),
+    );
+    const skippedOverlapping = openSlots.length - notOverlapping.length;
+    acceptedRows.push(...notOverlapping);
+    return {
+      date,
+      created: notOverlapping.length,
+      skippedOverlapping,
+      skippedClosed,
+      skipped: (proposed.length - openSlots.length) + skippedOverlapping,
+    };
+  });
+
+  if (acceptedRows.length === 0) {
+    return { results };
+  }
+
+  try {
+    await prisma.$transaction((tx) => availabilityRepo.createSlots(acceptedRows, tx));
+  } catch (error) {
+    if (isOverlapOrUniqueViolation(error)) {
+      throw new HttpError('SLOT_OVERLAP', 'Slot overlaps with an existing slot.');
+    }
+    throw error;
+  }
+
+  return { results };
 }
 
 /** Re-exported for appointments/services — the only cross-module entry

@@ -76,13 +76,25 @@ what depends on what, and what's deliberately not yet scoped (and why).
 - Keep doc edits to your own lines: new lines go in `docs.d/`, and don't
   rewrite other people's paragraphs. See `AGENTS.md` → "Shared docs".
 - Run `npm run typecheck && npm run test:all && npm run build` locally —
-  this is exactly what CI checks.
+  this is exactly what CI checks. `npm run check` (in `backend/`) runs most
+  of the individual gates CI runs before tests — backup-file, ADR and
+  section-numbering checks, Prisma client generation, i18n/error/notification
+  catalogue checks, `check:env`, the OpenAPI contract regeneration + drift
+  check, the access-matrix staleness check, typecheck, lint, the migration
+  drift check, and Prisma validate/format/module-boundary checks — in CI's
+  order, stopping at the first failure it hits and naming it. It leaves out
+  `npm run audit:prod` (hits the npm registry) and the test/coverage suites
+  (slow); run those separately. See `backend/scripts/check-fast.mjs`.
 - Run `npm run prisma:validate && npm run prisma:format:check` to verify
   the schema matches the migrations and is properly formatted. These checks
   are also run in CI (see `.github/workflows/ci.yml`).
 
 - Run `node scripts/check-module-boundaries.mjs` to verify no new module
   boundary violations are introduced. This check is also run in CI.
+-
+- Docs: see [i18n contributor guide](src/i18n/README.md) for message catalogue
+  layout, key naming (`errors.<CODE>`, `notifications.<name>.subject|body`),
+  ICU syntax, and CI checks (`npm run i18n:check`, `npm run notifications:check`).
 
 If your change involves Prisma schema modifications, ensure the drift check
 (`node scripts/check-migration-drift.mjs`) passes, and that a migration
