@@ -380,6 +380,7 @@ This page is generated — edit the catalogue and run
 | `NOT_FACILITY_OWNER` | 403 | The caller is not the owner of the facility whose prices are being changed. | Use the owning facility account. |
 | `PRICE_EFFECTIVE_FROM_CONFLICT` | 409 | Price versions are unique per item, asset and effective date. | Use a different effectiveFrom. |
 | `PRICE_ON_REQUEST` | 422 | The facility has not published a price for the catalog item. | Send a manual amount, or choose a facility that published a price. |
+| `SORT_PRICE_REQUIRES_CATALOG_ITEM` | 400 | Prices in different assets are not comparable, so sorting by price needs a priced catalog item. | Send catalogItemCode (and optionally asset) together with sort=price. |
 | `VERIFY_RATE_LIMITED` | 429 | The facility verification throttle is exhausted. | Wait before retrying. |
 
 ## Payments

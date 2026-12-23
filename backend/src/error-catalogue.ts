@@ -2073,6 +2073,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'A timestamp query parameter could not be parsed.',
     guidance: 'Send an ISO-8601 timestamp.',
   },
+  SORT_PRICE_REQUIRES_CATALOG_ITEM: {
+    status: 400,
+    module: 'facilities',
+    message: 'sort=price requires catalogItemCode.',
+    meaning: 'Prices in different assets are not comparable, so sorting by price needs a priced catalog item.',
+    guidance: 'Send catalogItemCode (and optionally asset) together with sort=price.',
+  },
   PRICE_EFFECTIVE_FROM_CONFLICT: {
     status: 409,
     module: 'facilities',
