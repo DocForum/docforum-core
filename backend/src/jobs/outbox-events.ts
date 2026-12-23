@@ -1,15 +1,16 @@
 import { Prisma, type OutboxEventStatus } from '@prisma/client';
+import { config } from '../config';
 import { prisma } from '../db/prisma-client';
 import { getHandler, type DomainEvent } from '../events';
 import { registerDomainEventHandlers } from '../events/handlers';
 import { logger } from '../logger';
 
-const BATCH_SIZE = 25;
-const MAX_ATTEMPTS = 5;
-const LEASE_MS = 60_000;
-const RETRY_BASE_MS = 5_000;
-const RETRY_MAX_MS = 60 * 60 * 1000;
-const WORKER_INTERVAL_MS = 5_000;
+const BATCH_SIZE = config.outbox.batchSize;
+const MAX_ATTEMPTS = config.outbox.maxAttempts;
+const LEASE_MS = config.outbox.leaseMs;
+const RETRY_BASE_MS = config.outbox.retryBaseMs;
+const RETRY_MAX_MS = config.outbox.retryMaxMs;
+const WORKER_INTERVAL_MS = config.outbox.workerIntervalMs;
 
 type ClaimedEvent = {
 	id: string;
@@ -48,7 +49,7 @@ async function claimEvents(batchSize: number): Promise<ClaimedEvent[]> {
 	});
 }
 
-function retryDelay(attempt: number): number {
+export function retryDelay(attempt: number): number {
 	return Math.min(RETRY_BASE_MS * 2 ** Math.max(attempt - 1, 0), RETRY_MAX_MS);
 }
 
@@ -110,11 +111,15 @@ export async function dispatchOutboxOnce(batchSize = BATCH_SIZE) {
 
 export function startOutboxEventJobs(): void {
 	registerDomainEventHandlers();
-	const timer = setInterval(() => {
+	const tick = () => {
 		void dispatchOutboxOnce().catch(() => {
 			// Do not log event payloads or driver messages; they may contain sensitive data.
 			logger.error('[jobs] outbox dispatch failed');
 		});
-	}, WORKER_INTERVAL_MS);
+	};
+	const timer = setInterval(tick, WORKER_INTERVAL_MS);
 	timer.unref();
+	// Run one dispatch tick at startup, like the other sweeps, so a backlog
+	// left over from a restart doesn't wait a full interval to drain.
+	tick();
 }

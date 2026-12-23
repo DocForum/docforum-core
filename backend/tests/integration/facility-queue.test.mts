@@ -98,6 +98,23 @@ async function createOrderContext(): Promise<{ consultationId: string; doctorPro
   return { consultationId: consultation.id, doctorProfileId: doctor.id };
 }
 
+/** Issue #525: a lab order, routine by default — pass `urgency: 'urgent'` to
+ * test the facility queue's urgent-first ordering. */
+async function createLabOrder(facilityId: string, urgency: 'routine' | 'urgent' = 'routine') {
+  const ctx = await createOrderContext();
+  return prisma.labOrder.create({
+    data: {
+      consultationId: ctx.consultationId,
+      patientProfileId,
+      orderingDoctorId: ctx.doctorProfileId,
+      facilityProfileId: facilityId,
+      amountStroops: 2_000n,
+      testType: 'Full blood count',
+      urgency,
+    },
+  });
+}
+
 async function createPrescription(facilityId: string) {
   const ctx = await createOrderContext();
   return prisma.prescription.create({
@@ -207,6 +224,65 @@ describe('facility fulfillment queue (issue #15)', () => {
     const bIds = (queueB.body.records as { id: string }[]).map((r) => r.id);
     expect(bIds).toContain(routedB.body.id as string);
     expect(bIds).not.toContain(recordAId);
+  });
+
+  it('orders the queue urgent lab orders first, then by createdAt, for not-yet-completed records (issue #525)', async () => {
+    const facility = await createFacility(`UrgencyOrdering-${Date.now()}`);
+
+    // Two routine prescriptions, oldest first, then an urgent lab order
+    // created last — it must still surface ahead of both despite being the
+    // newest record.
+    const rx1 = await createPrescription(facility.profile.id);
+    const routedRx1 = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'prescription', orderId: rx1.id, facilityId: facility.profile.id });
+    expect(routedRx1.status).toBe(201);
+
+    const rx2 = await createPrescription(facility.profile.id);
+    const routedRx2 = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'prescription', orderId: rx2.id, facilityId: facility.profile.id });
+    expect(routedRx2.status).toBe(201);
+
+    const urgentLabOrder = await createLabOrder(facility.profile.id, 'urgent');
+    const routedUrgent = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'lab_order', orderId: urgentLabOrder.id, facilityId: facility.profile.id });
+    expect(routedUrgent.status).toBe(201);
+
+    // A completed (rejected) record, oldest of all — must sort after every
+    // active record regardless of its own createdAt.
+    const rx0 = await createPrescription(facility.profile.id);
+    const routedRx0 = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'prescription', orderId: rx0.id, facilityId: facility.profile.id });
+    expect(routedRx0.status).toBe(201);
+    const rejected = await request(app)
+      .patch(`/pharmacy-orders/fulfillments/${routedRx0.body.id}`)
+      .set('Authorization', `Bearer ${facility.token}`)
+      .send({ status: 'rejected', rejectionReason: 'out_of_stock' });
+    expect(rejected.status).toBe(200);
+
+    const queue = await request(app)
+      .get('/pharmacy-orders/facility/queue')
+      .set('Authorization', `Bearer ${facility.token}`);
+    expect(queue.status).toBe(200);
+    const entries = queue.body.records as { id: string; urgency: string | null; status: string }[];
+
+    expect(entries.map((e) => e.id)).toEqual([
+      routedUrgent.body.id,
+      routedRx1.body.id,
+      routedRx2.body.id,
+      routedRx0.body.id,
+    ]);
+    expect(entries[0]!.urgency).toBe('urgent');
+    expect(entries[1]!.urgency).toBeNull();
+    expect(entries[2]!.urgency).toBeNull();
+    expect(entries[3]!.status).toBe('rejected');
   });
 
   it('PATCH /fulfillments/:id with { status: "fulfilled" } is rejected 400 (validation)', async () => {

@@ -25,7 +25,7 @@ import { prescriptionsRouter } from '../../src/modules/prescriptions/routes';
 import { adminLabTestsRouter, labTestsRouter } from '../../src/modules/lab-tests/routes';
 import { paymentsAdminRouter, paymentsRouter } from '../../src/modules/payments/routes';
 import { escrowEventsRouter } from '../../src/modules/payments/routes/escrow-events';
-import { facilitiesRouter } from '../../src/modules/facilities/routes';
+import { adminFacilitiesRouter, facilitiesRouter } from '../../src/modules/facilities/routes';
 import { patientsRouter } from '../../src/modules/patients/routes';
 import { adminRouter } from '../../src/modules/users/routes';
 import { adminAuditRouter, auditRouter, patientAuditRouter } from '../../src/modules/audit/routes';
@@ -69,6 +69,7 @@ const EXPECTED: Array<[string, unknown]> = [
   ['/admin', metricsRouter],
   ['/payments', paymentsRouter],
   ['/facilities', facilitiesRouter],
+  ['/admin', adminFacilitiesRouter],
   ['/patients', patientsRouter],
   ['/admin', adminRouter],
   ['/admin/outbox', outboxAdminRouter],

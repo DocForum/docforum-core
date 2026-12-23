@@ -453,4 +453,91 @@ describe('facility account creation + capability matching (issue #14)', () => {
     expect(readableRecord.facilityId).toBe(facilityId);
     expect(readableRecord.facility.name).toBe('Deactivatable Pharmacy');
   });
+
+  describe('GET /admin/facilities — admin directory (issue #524)', () => {
+    function getAdminFacilities(token: string | null, query: Record<string, string | boolean> = {}) {
+      const req = request(app).get('/admin/facilities').query(query);
+      if (token) req.set('Authorization', `Bearer ${token}`);
+      return req;
+    }
+
+    it('is admin-only', async () => {
+      expect((await getAdminFacilities(null)).status).toBe(401);
+      expect((await getAdminFacilities(patientToken)).status).toBe(403);
+      expect((await getAdminFacilities(doctorToken)).status).toBe(403);
+    });
+
+    it('filters by type', async () => {
+      const res = await getAdminFacilities(adminToken, { type: 'lab' });
+      expect(res.status).toBe(200);
+      const ids = res.body.facilities.map((f: { id: string }) => f.id);
+      expect(ids).toContain(northlabId);
+      expect(ids).not.toContain(quickscriptsId);
+    });
+
+    it('filters by capabilityType and detail', async () => {
+      const byCapability = await getAdminFacilities(adminToken, { capabilityType: 'lab_test' });
+      expect(byCapability.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+
+      const byDetail = await getAdminFacilities(adminToken, { capabilityType: 'lab_test', detail: 'haematology' });
+      expect(byDetail.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+
+      const wrongDetail = await getAdminFacilities(adminToken, { capabilityType: 'lab_test', detail: 'no-such-detail' });
+      expect(wrongDetail.body.facilities.map((f: { id: string }) => f.id)).not.toContain(northlabId);
+    });
+
+    it('filters by name, case-insensitively', async () => {
+      const res = await getAdminFacilities(adminToken, { q: 'northlab' });
+      expect(res.status).toBe(200);
+      expect(res.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+
+      const mixedCase = await getAdminFacilities(adminToken, { q: 'NoRtHlAb' });
+      expect(mixedCase.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+    });
+
+    it('filters by hasLocation', async () => {
+      const withLocation = await getAdminFacilities(adminToken, { hasLocation: true });
+      const withoutLocation = await getAdminFacilities(adminToken, { hasLocation: false });
+      expect(withLocation.status).toBe(200);
+      expect(withoutLocation.status).toBe(200);
+      // northlab was never given coordinates.
+      expect(withLocation.body.facilities.map((f: { id: string }) => f.id)).not.toContain(northlabId);
+      expect(withoutLocation.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+    });
+
+    it('filters by active, resolving deactivation through the users service', async () => {
+      const activeOnly = await getAdminFacilities(adminToken, { active: true });
+      const inactiveOnly = await getAdminFacilities(adminToken, { active: false });
+      expect(activeOnly.status).toBe(200);
+      expect(inactiveOnly.status).toBe(200);
+      expect(activeOnly.body.facilities.map((f: { id: string }) => f.id)).toContain(northlabId);
+      // The pharmacy deactivated in the previous `describe` block.
+      const inactiveIds = inactiveOnly.body.facilities.map((f: { id: string }) => f.id);
+      expect(inactiveIds.length).toBeGreaterThan(0);
+      for (const facility of inactiveOnly.body.facilities) {
+        expect(facility.deactivated).toBe(true);
+      }
+      for (const facility of activeOnly.body.facilities) {
+        expect(facility.deactivated).toBe(false);
+      }
+    });
+
+    it('paginates with a keyset cursor and returns capability summaries', async () => {
+      const page = await getAdminFacilities(adminToken, { limit: '1' as unknown as string });
+      expect(page.status).toBe(200);
+      expect(page.body.facilities).toHaveLength(1);
+      expect(page.body.nextCursor).not.toBeNull();
+
+      const nextPage = await getAdminFacilities(adminToken, { limit: '1' as unknown as string, cursor: page.body.nextCursor });
+      expect(nextPage.status).toBe(200);
+      expect(nextPage.body.facilities[0]?.id).not.toBe(page.body.facilities[0]?.id);
+
+      const northlab = (await getAdminFacilities(adminToken, { q: 'northlab' })).body.facilities[0];
+      expect(northlab.capabilities).toEqual(
+        expect.arrayContaining([expect.objectContaining({ capabilityType: 'lab_test', detail: 'haematology' })]),
+      );
+      expect(typeof northlab.createdAt).toBe('string');
+      expect(typeof northlab.hasLocation).toBe('boolean');
+    });
+  });
 });

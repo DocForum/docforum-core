@@ -1622,59 +1622,20 @@
           "metrics"
         ],
         "operationId": "metrics_get_admin_metrics",
-        "summary": "Get admin success metrics",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            },
-            "description": "Inclusive start with timezone offset"
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            },
-            "description": "Exclusive end with timezone offset"
-          },
-          {
-            "name": "bucket",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "week",
-                "month"
-              ]
-            },
-            "description": "Adds UTC calendar buckets (weeks start Monday) alongside the overall aggregate"
-          }
-        ],
         "responses": {
           "200": {
-            "description": "Aggregate metrics, plus bucketing descriptor and buckets when bucket is set"
+            "description": "Successful response"
           },
           "400": {
             "description": "Validation error"
           },
           "401": {
             "description": "Authentication required"
-          },
-          "403": {
-            "description": "Admin role required"
           }
         }
       }
@@ -1927,30 +1888,6 @@
           "payments"
         ],
         "operationId": "payments_get_payments_mine",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Authentication required"
-          }
-        }
-      }
-    },
-    "/payments/mine.csv": {
-      "get": {
-        "tags": [
-          "payments"
-        ],
-        "operationId": "payments_get_payments_mine_csv",
         "security": [
           {
             "bearerAuth": []
@@ -3351,115 +3288,26 @@
         }
       }
     },
-    "/auth/password-policy": {
+    "/facilities/facilities": {
       "get": {
         "tags": [
-          "auth"
+          "facilities"
         ],
-        "operationId": "auth_get_auth_password_policy",
-        "summary": "Get the password policy",
-        "description": "Public password rules built from the validator constants. The common-password list is never returned.",
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Password rules",
-            "headers": {
-              "Cache-Control": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "public, max-age=300"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "minLength": {
-                      "type": "integer"
-                    },
-                    "maxBytes": {
-                      "type": "integer"
-                    },
-                    "rejectsCommonPasswords": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "minLength",
-                    "maxBytes",
-                    "rejectsCommonPasswords"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/auth/2fa/recovery-codes": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "operationId": "auth_post_auth_2fa_recovery_codes",
-        "summary": "Regenerate two-factor recovery codes",
-        "description": "Requires a current TOTP code (a recovery code is refused). Deletes all existing recovery codes and issues a fresh set in one transaction, returning them once.",
+        "operationId": "facilities_get_facilities_facilities",
         "security": [
           {
             "bearerAuth": []
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string",
-                    "description": "Current TOTP code"
-                  }
-                },
-                "required": [
-                  "code"
-                ]
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Fresh recovery codes, shown once",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "recoveryCodes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "recoveryCodes"
-                  ]
-                }
-              }
-            }
+            "description": "Successful response"
           },
           "400": {
             "description": "Validation error"
           },
           "401": {
-            "description": "Authentication required, wrong TOTP code, or replayed TOTP code"
-          },
-          "409": {
-            "description": "Two-factor authentication is not enabled"
+            "description": "Authentication required"
           }
         }
       }
@@ -3470,6 +3318,202 @@
           "audit"
         ],
         "operationId": "audit_get_admin_audit_events_csv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/auth/password-policy": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_get_auth_password_policy",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/auth/2fa/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_post_auth_2fa_recovery_codes",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/payments/mine.csv": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "payments_get_payments_mine_csv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/auth/phone": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_get_auth_phone",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_patch_auth_phone",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me/locale": {
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_patch_auth_me_locale",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/appointments/attachments/quota": {
+      "get": {
+        "tags": [
+          "consultations"
+        ],
+        "operationId": "consultations_get_appointments_attachments_quota",
         "security": [
           {
             "bearerAuth": []
@@ -3540,86 +3584,6 @@
                 "additionalProperties": true
               }
             }
-          }
-        }
-      }
-    },
-    "/auth/phone": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "operationId": "auth_get_auth_phone",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Authentication required"
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "auth"
-        ],
-        "operationId": "auth_patch_auth_phone",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Authentication required"
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
-          }
-        }
-      }
-    },
-    "/appointments/attachments/quota": {
-      "get": {
-        "tags": [
-          "consultations"
-        ],
-        "operationId": "consultations_get_appointments_attachments_quota",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Authentication required"
           }
         }
       }
@@ -3744,40 +3708,6 @@
           },
           "401": {
             "description": "Authentication required"
-          }
-        }
-      }
-    },
-    "/auth/me/locale": {
-      "patch": {
-        "tags": [
-          "auth"
-        ],
-        "operationId": "auth_patch_auth_me_locale",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Authentication required"
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            }
           }
         }
       }

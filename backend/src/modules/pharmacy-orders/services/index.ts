@@ -524,6 +524,24 @@ export async function getOrderFulfillmentSummary(
   return { orderType, orderId, totalItems: items.length, dispensedItems, status, rejections, unfulfilledItems };
 }
 
+/** Records in these statuses are still actionable by the facility; the
+ * urgent-first ordering (issue #525) only applies among them. A completed
+ * record (fulfilled/partially_fulfilled/rejected) carries no operational
+ * urgency anymore, so it is left in its own createdAt-ordered group after
+ * every not-yet-completed record, regardless of the order's own urgency. */
+const QUEUE_ACTIVE_STATUSES: ReadonlySet<FulfillmentStatus> = new Set(['pending', 'in_progress']);
+
+type QueueRecord = Awaited<ReturnType<typeof repo.listFulfillmentRecordsForFacility>>[number];
+
+/** Public queue entry: `labOrder` (an internal relation object) is flattened
+ * to a top-level `urgency` — `null` for a prescription, which has none. */
+type FacilityQueueEntry = Omit<QueueRecord, 'labOrder'> & { urgency: 'routine' | 'urgent' | null };
+
+function toQueueEntry(record: QueueRecord): FacilityQueueEntry {
+  const { labOrder, ...rest } = record;
+  return { ...rest, urgency: labOrder?.urgency ?? null };
+}
+
 /**
  * The facility's own fulfillment queue — all FulfillmentRecords assigned to
  * the caller's facility (issue #15). Only facilities may call this; a 403
@@ -533,11 +551,22 @@ export async function getOrderFulfillmentSummary(
  * facility's. `fulfilled` status is NEVER directly settable via the PATCH
  * endpoint — it is derived from dispensed items (§5.3 step 5), and the
  * test for this issue proves that invariant by attempting the forbidden path.
+ *
+ * Issue #525: not-yet-completed records are ordered urgent first, then by
+ * createdAt, then by id (PRD FR-11 — an urgent lab order must not sit behind
+ * a day of routine ones). A prescription has no urgency and sorts with
+ * routine lab orders. Completed records keep the previous createdAt-only
+ * ordering and are appended after every active one — once a record is
+ * done, its place in the queue no longer matters operationally. Both
+ * groups are derived in-memory from the one query the repository already
+ * runs (urgency arrives through the existing `labOrder` relation, not a
+ * second lookup), so the endpoint's query count does not grow with either
+ * the result size or this change.
  */
 export async function listFacilityQueue(
   requester: Requester,
   filters: { status?: FulfillmentStatus } = {},
-): Promise<Awaited<ReturnType<typeof repo.listFulfillmentRecordsForFacility>>> {
+): Promise<FacilityQueueEntry[]> {
   if (requester.role !== 'facility') {
     throw new HttpError('FACILITY_ONLY', 'Only facilities can view the fulfillment queue.');
   }
@@ -545,7 +574,22 @@ export async function listFacilityQueue(
   if (!facilityId) {
     throw new HttpError('FACILITY_PROFILE_REQUIRED', 'No facility profile is linked to this account.');
   }
-  return repo.listFulfillmentRecordsForFacility(facilityId, filters);
+  const records = await repo.listFulfillmentRecordsForFacility(facilityId, filters);
+  const active: FacilityQueueEntry[] = [];
+  const completed: FacilityQueueEntry[] = [];
+  for (const record of records) {
+    (QUEUE_ACTIVE_STATUSES.has(record.status) ? active : completed).push(toQueueEntry(record));
+  }
+  active.sort((a, b) => {
+    const urgencyRank = (u: FacilityQueueEntry['urgency']) => (u === 'urgent' ? 0 : 1);
+    const byUrgency = urgencyRank(a.urgency) - urgencyRank(b.urgency);
+    if (byUrgency !== 0) return byUrgency;
+    const byCreatedAt = a.createdAt.getTime() - b.createdAt.getTime();
+    if (byCreatedAt !== 0) return byCreatedAt;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  completed.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  return [...active, ...completed];
 }
 
 export { computeConfirmedSignal, formatOrderResponse };

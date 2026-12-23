@@ -11,6 +11,7 @@ import {
   createPriceVersionSchema,
   eligibleFacilitiesQuerySchema,
   facilityUpdateSchema,
+  listAdminFacilitiesQuerySchema,
   priceFiltersSchema,
   retirePriceItemSchema,
 } from '../validation';
@@ -144,6 +145,19 @@ export async function eligibleFacilities(req: Request, res: Response) {
   }
   const facilities = await facilitiesService.listEligibleFacilities({ ...query, at });
   res.status(200).json({ facilities: facilities.map(serializeEligible) });
+}
+
+/** GET /admin/facilities — admin-only facility directory (issue #524). */
+export async function listAdminFacilities(req: Request, res: Response) {
+  const query = listAdminFacilitiesQuerySchema.parse(req.query);
+  const { items, nextCursor } = await facilitiesService.listAdminFacilities(query);
+  res.status(200).json({
+    facilities: items.map((item) => ({
+      ...item,
+      createdAt: item.createdAt.toISOString(),
+    })),
+    nextCursor,
+  });
 }
 
 /**
