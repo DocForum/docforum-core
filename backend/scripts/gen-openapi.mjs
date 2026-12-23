@@ -9,7 +9,28 @@ const root = join(__dirname, '../..');
 const openapi = JSON.parse(readFileSync(join(root, 'backend/openapi.json'), 'utf8'));
 openapi.openapi = '3.1.0';
 openapi.info = { ...openapi.info, version: '1.1.0' };
-openapi.components = { ...openapi.components, responses: { ...(openapi.components?.responses ?? {}), Unauthorized: { description: 'Authentication required.' } } };
+openapi.components = {
+  ...openapi.components,
+  responses: { ...(openapi.components?.responses ?? {}), Unauthorized: { description: 'Authentication required.' } },
+  // Issue #551: the one error envelope shape every handled error uses
+  // (`backend/src/middleware/error-handler.ts`), including the rate-limit
+  // 429 body. `requestId` is the same id as the `X-Request-Id` response
+  // header. Referenced by `#/components/schemas/Error` from route error
+  // responses as they're annotated with a schema.
+  schemas: {
+    ...(openapi.components?.schemas ?? {}),
+    Error: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'Stable machine-readable error code from the error catalogue.' },
+        message: { type: 'string', description: 'Human-readable text. Clients must branch on `code`, never on this.' },
+        details: { type: 'object', additionalProperties: true, description: 'Structured, non-sensitive detail (e.g. Zod field failures). Present only on some codes.' },
+        requestId: { type: 'string', nullable: true, description: 'Same id as the X-Request-Id response header, or null if none was assigned.' },
+      },
+      required: ['code', 'message', 'requestId'],
+    },
+  },
+};
 openapi.tags = [...new Map([...(openapi.tags ?? []), { name: 'Notifications' }].map((tag) => [tag.name, tag])).values()];
 openapi.paths = {
   ...openapi.paths,
