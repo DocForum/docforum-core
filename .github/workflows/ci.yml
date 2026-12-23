@@ -124,7 +124,7 @@ jobs:
       # `run: ` steps use the job's `working-directory: backend`, action steps
       # don't — hence the repo-root path here.
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: backend/coverage
