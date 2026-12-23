@@ -47,13 +47,13 @@ jobs:
       run:
         working-directory: docs/site
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Nothing here needs to write git state back; the build reads the
           # tree and fetches sibling docs over HTTPS.
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: npm

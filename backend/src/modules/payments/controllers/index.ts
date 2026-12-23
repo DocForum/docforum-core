@@ -36,6 +36,7 @@ function serializeIntent(intent: {
   return {
     ...intent,
     amount: intent.amount.toString(),
+    amountDecimal: paymentsService.amountDecimalForAsset(intent.amount, intent.assetCode),
     escrowId: intent.escrowId?.toString() ?? null,
   };
 }

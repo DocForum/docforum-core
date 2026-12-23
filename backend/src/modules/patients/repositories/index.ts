@@ -84,7 +84,7 @@ export async function claimPendingExport(
   const rows = await prisma.$queryRaw<ClaimedExport[]>`
     UPDATE "PatientExport"
     SET "status" = 'processing', "attempt" = "attempt" + 1, "startedAt" = ${startedAt},
-        "schemaVersion" = ${schemaVersion}, "updatedAt" = NOW()
+        "schemaVersion" = ${schemaVersion}, "sha256" = NULL, "updatedAt" = NOW()
     WHERE "id" = ${exportId} AND "status" = 'pending'
     RETURNING "id", "attempt", "patientProfileId"
   `;
@@ -113,6 +113,7 @@ export async function markExportReady(
     generatedAt: Date;
     expiresAt: Date;
     sizeBytes: number;
+    sha256: string | null;
     chunkCount: number | null;
     bundleObjectKey: string | null;
     bundleContentType: string | null;
@@ -302,4 +303,44 @@ export function revokeGuardianshipsOfGuardian(db: DbClient, guardianUserId: stri
 
 export async function guardianHasGuardianships(guardianUserId: string): Promise<boolean> {
   return (await prisma.guardianship.findFirst({ where: { guardianUserId }, select: { id: true } })) !== null;
+}
+
+/** Conditional versioned update for a login-less dependent profile (issue #498). */
+export function updateDependentProfile(
+  db: DbClient,
+  id: string,
+  version: number,
+  data: { fullName?: string; dateOfBirth?: Date },
+) {
+  return db.patientProfile
+    .updateManyAndReturn({
+      where: { id, version, userId: null, anonymizedAt: null },
+      data: {
+        ...(data.fullName !== undefined ? { fullName: data.fullName } : {}),
+        ...(data.dateOfBirth !== undefined ? { dateOfBirth: data.dateOfBirth } : {}),
+        version: { increment: 1 },
+      },
+    })
+    .then((rows) => rows[0] ?? null);
+}
+
+/** Removes a guardianship link when deleting an empty dependent (issue #499). */
+export async function deleteGuardianship(
+  db: DbClient,
+  id: string,
+  guardianUserId: string,
+  dependentProfileId: string,
+): Promise<boolean> {
+  const result = await db.guardianship.deleteMany({
+    where: { id, guardianUserId, dependentProfileId },
+  });
+  return result.count === 1;
+}
+
+/** Removes a login-less dependent profile; RESTRICT FKs block if records exist (issue #499). */
+export async function deleteDependentProfile(db: DbClient, id: string): Promise<boolean> {
+  const result = await db.patientProfile.deleteMany({
+    where: { id, userId: null, anonymizedAt: null },
+  });
+  return result.count === 1;
 }

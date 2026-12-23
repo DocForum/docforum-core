@@ -6,15 +6,19 @@ import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { errorHandler, PRISMA_CLIENT_ERRORS } from '../../src/middleware/error-handler';
 import { ERROR_CATALOGUE } from '../../src/error-catalogue';
+import { HttpError } from '../../src/http-error';
+import { ZodError } from 'zod';
 
 function run(err: unknown, headers: Record<string, string> = {}) {
   const log = { warn: vi.fn(), error: vi.fn() };
-  const req = { headers, log } as unknown as Request;
+  const req = { headers, log, requestId: 'test-request-id-001' } as unknown as Request;
   const res = { status: vi.fn(), json: vi.fn() };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
   return { status: res.status.mock.calls[0]?.[0], body: res.json.mock.calls[0]?.[0], log };
 }
+
+const REQUEST_ID = 'test-request-id-001';
 
 function prismaError(code: string, meta: Record<string, unknown>) {
   return new Prisma.PrismaClientKnownRequestError(
@@ -33,8 +37,8 @@ describe('errorHandler Prisma mapping', () => {
   ])('maps %s to %i with a generic message', (code, status, meta) => {
     const { status: sent, body, log } = run(prismaError(code, meta));
     expect(sent).toBe(status);
-    expect(body).toEqual({ code: PRISMA_CLIENT_ERRORS[code].code, message: PRISMA_CLIENT_ERRORS[code].message });
-    expect(Object.keys(body).sort()).toEqual(['code', 'message']);
+    expect(body).toEqual({ code: PRISMA_CLIENT_ERRORS[code].code, message: PRISMA_CLIENT_ERRORS[code].message, requestId: REQUEST_ID });
+    expect(Object.keys(body).sort()).toEqual(['code', 'message', 'requestId']);
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
     // Client errors are warnings server-side, with the full error attached.
     expect(log.warn).toHaveBeenCalledWith({ err: expect.any(Prisma.PrismaClientKnownRequestError) }, expect.any(String));
@@ -53,7 +57,7 @@ describe('errorHandler Prisma mapping', () => {
   it('still answers 500 for an unmapped Prisma code, without leaking it', () => {
     const { status, body, log } = run(prismaError('P2034', {}));
     expect(status).toBe(500);
-    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.' });
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.', requestId: REQUEST_ID });
     expect(log.error).toHaveBeenCalled();
   });
 
@@ -64,14 +68,14 @@ describe('errorHandler Prisma mapping', () => {
   ])('localises %s for a French client', (code, status, errorCode, message) => {
     const { status: sent, body } = run(prismaError(code, {}), { 'accept-language': 'fr' });
     expect(sent).toBe(status);
-    expect(body).toEqual({ code: errorCode, message });
+    expect(body).toEqual({ code: errorCode, message, requestId: REQUEST_ID });
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
   });
 
   it('localises the generic internal error for a French client', () => {
     const { status, body } = run(new Error('secret internal detail'), { 'accept-language': 'fr' });
     expect(status).toBe(500);
-    expect(body).toEqual({ code: 'INTERNAL', message: 'Erreur interne du serveur.' });
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Erreur interne du serveur.', requestId: REQUEST_ID });
     expect(JSON.stringify(body)).not.toContain('secret internal detail');
   });
 
@@ -80,5 +84,52 @@ describe('errorHandler Prisma mapping', () => {
     const { status, body } = run(err);
     expect(status).toBe(500);
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
+  });
+});
+
+// Issue #551: `requestId` is in every error body the handler writes, for
+// every branch — not only the Prisma mapping above. Each test here drives a
+// different branch of errorHandler with its own `req.requestId` and checks
+// the field round-trips unchanged.
+describe('errorHandler requestId (issue #551)', () => {
+  it('is included for an HttpError without details', () => {
+    const { body } = run(new HttpError('NOT_FOUND'));
+    expect(body.requestId).toBe(REQUEST_ID);
+  });
+
+  it('is included for an HttpError with details', () => {
+    const { body } = run(new HttpError('VALIDATION_FAILED', 'bad', { fields: [] }));
+    expect(body).toEqual(
+      expect.objectContaining({ code: 'VALIDATION_FAILED', details: { fields: [] }, requestId: REQUEST_ID }),
+    );
+  });
+
+  it('is included for a ZodError', () => {
+    const zodErr = new ZodError([
+      { code: 'custom', path: ['email'], message: 'Invalid email' } as never,
+    ]);
+    const { body } = run(zodErr);
+    expect(body.requestId).toBe(REQUEST_ID);
+    expect(body.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('is included for a body-parser-shaped error', () => {
+    const err = { type: 'entity.parse.failed' };
+    const { body } = run(err);
+    expect(body).toEqual({ code: 'INVALID_JSON', message: 'The request body is not valid JSON.', requestId: REQUEST_ID });
+  });
+
+  it('is included for an unhandled internal error', () => {
+    const { body } = run(new Error('boom'));
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.', requestId: REQUEST_ID });
+  });
+
+  it('is null when the request has no requestId (defensive — request-id middleware always sets one)', () => {
+    const log = { warn: vi.fn(), error: vi.fn() };
+    const req = { headers: {}, log } as unknown as Request;
+    const res = { status: vi.fn(), json: vi.fn() };
+    res.status.mockReturnValue(res);
+    errorHandler(new Error('boom'), req, res as unknown as Response, vi.fn());
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ requestId: null }));
   });
 });

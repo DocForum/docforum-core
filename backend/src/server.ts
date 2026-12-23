@@ -1,6 +1,7 @@
 import { createApp } from './app';
 import { config } from './config';
 import { logger } from './logger';
+import { buildConfigSummary } from './config/config-summary';
 import { startPatientExportJobs } from './jobs/patient-exports';
 import { startEscrowEventPoller } from './jobs/escrow-events';
 import { validatePlatformSigners } from './modules/payments/services/platform-signers';
@@ -16,6 +17,7 @@ import { startConsultationSignOffJob } from './jobs/consultation-sign-off';
 import { startAuthTokenPruneJob } from './jobs/auth-token-prune';
 import { startLabOrderExpiryJob } from './jobs/lab-order-expiry';
 import { startRetentionPruneJob } from './jobs/retention-prunes';
+import { startNotificationPruneJob } from './jobs/notification-prune';
 import { prisma } from './db/prisma-client';
 import { startNotificationFanout } from './modules/notifications/services';
 import { startFlagCacheInvalidation } from './modules/flags/services';
@@ -51,6 +53,9 @@ const stopAuthTokenPrune = startAuthTokenPruneJob();
 const stopRetentionPrunes = startRetentionPruneJob();
 // Lab-order expiry sweep (issue #453).
 const stopLabOrderExpiry = startLabOrderExpiryJob();
+// Notifications read more than NOTIFICATION_RETENTION_DAYS ago, in bounded
+// batches (Phase 6, issue #449). Unread ones are kept.
+const stopNotificationPrune = startNotificationPruneJob();
 // Cross-instance real-time notification fan-out (Phase 6, issue #330): a
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopNotificationFanout = startNotificationFanout();
@@ -58,8 +63,13 @@ const stopNotificationFanout = startNotificationFanout();
 // dedicated Postgres LISTEN connection, reconnected on loss.
 const stopFlagCacheInvalidation = startFlagCacheInvalidation();
 
-// Startup logging via the structured logger (Phase 9, issue #341)
-logger.info('backend startup starting');
+// Startup logging via the structured logger (Phase 9, issue #341). Issue
+// #540: a redacted summary of the effective configuration follows in the
+// same line's `config` field — job intervals, feature switches, storage
+// driver, payments network, CORS origins, rate-limit budgets and the like
+// as-is; anything secret-bearing (JWT/signer/provider/webhook secrets, the
+// database URL) as `"set"`/`"unset"` only (config/config-summary.ts).
+logger.info({ config: buildConfigSummary(config) }, 'backend startup starting');
 
 async function startServer() {
   await Promise.all([validatePlatformSigners(), verifyPaymentsNetwork(), validateSep10Config()]);
@@ -98,6 +108,7 @@ async function shutdown(signal: string) {
   stopFollowUpExpiry();
   stopConsultationSignOff();
   stopAuthTokenPrune();
+  stopNotificationPrune();
   await stopNotificationFanout();
   await stopFlagCacheInvalidation();
   // Give the load balancer time to observe the not-ready answer before the

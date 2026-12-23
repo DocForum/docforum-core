@@ -21,18 +21,34 @@ import { hashPassword } from '../../auth/services';
 import * as facilitiesRepo from '../repositories';
 import type { Db } from '../repositories';
 import {
+  MAX_BULK_PRICE_CSV_BYTES,
+  MAX_BULK_PRICE_ROWS,
   NATIVE_PRICE_ASSET,
   itemRetiredError,
   parseEffectiveFrom,
+  parsePriceCsv,
   priceOnRequestError,
   selectCurrentPrice,
 } from '../pricing';
 import { parseStroopsAmount } from '../../../utils/stroops';
 import { isOpenAt, parseOpeningHours, type OpeningHours } from '../opening-hours';
+import type { AccessibilityFilterKey } from '../validation';
+import type { EligibleFacilityFilters } from '../repositories';
 import type { CapabilityType, FacilityType } from '@prisma/client';
 
 const MAX_CATALOG_ITEM_CODE_LENGTH = 100;
 const MAX_ASSET_ID_LENGTH = 120;
+
+/** `?accessible=` query keys → the FacilityProfile columns they name
+ * (issue #521). Kept as a map, not a 1:1 rename, so the public query
+ * vocabulary and the schema's column names can diverge later without
+ * one drifting silently from the other. */
+const ACCESSIBILITY_FILTER_TO_COLUMN: Record<AccessibilityFilterKey, NonNullable<EligibleFacilityFilters['accessible']>[number]> = {
+  stepFree: 'stepFreeAccess',
+  accessibleToilet: 'accessibleToilet',
+  accessibleParking: 'accessibleParking',
+  hearingLoop: 'hearingLoop',
+};
 const MAX_CAPABILITY_DETAIL_LENGTH = 100;
 /** Mirrors auth signup's minimum — an admin-set initial password must not
  * be weaker than a self-chosen one. */
@@ -111,6 +127,11 @@ export async function updateOwnFacilityProfile(
     longitude?: number;
     openingHours?: OpeningHours | null;
     timeZone?: string | null;
+    contactPhone?: string | null;
+    stepFreeAccess?: boolean | null;
+    accessibleToilet?: boolean | null;
+    accessibleParking?: boolean | null;
+    hearingLoop?: boolean | null;
   },
 ) {
   if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
@@ -207,6 +228,114 @@ export async function createPriceVersion(
         },
       });
       return price;
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new HttpError('PRICE_EFFECTIVE_FROM_CONFLICT', 'A price for this item and asset already exists with that effectiveFrom.');
+    }
+    throw error;
+  }
+}
+
+/**
+ * Issue #372: bulk CSV import of price versions. Every row goes through the
+ * same single-price validation (`assertCatalogItemCode`, `assertAsset`,
+ * `parseStroopsAmount`, `parseEffectiveFrom`). Validation failures return
+ * per-row errors and write nothing; valid rows are inserted in one
+ * transaction (all-or-nothing) with one audit event carrying the row count.
+ * `dryRun` validates without writing. Rows are append-only versions — no
+ * existing row is ever updated.
+ */
+export async function bulkImportPriceVersions(
+  actor: auditService.AuditActor,
+  facilityId: string,
+  input: { csv: string; dryRun?: boolean },
+): Promise<{ dryRun: boolean; rowCount: number; prices: PriceView[] }> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  await requireFacilityForWrite(actor, facilityId);
+
+  if (typeof input.csv !== 'string' || input.csv.trim().length === 0) {
+    throw new HttpError('INVALID_REQUEST', 'csv is required.');
+  }
+  if (Buffer.byteLength(input.csv, 'utf8') > MAX_BULK_PRICE_CSV_BYTES) {
+    throw new HttpError(
+      'INVALID_REQUEST',
+      `CSV must be at most ${MAX_BULK_PRICE_CSV_BYTES} bytes.`);
+  }
+
+  const parsed = parsePriceCsv(input.csv);
+  if (parsed.rows.length > MAX_BULK_PRICE_ROWS) {
+    throw new HttpError(
+      'INVALID_REQUEST',
+      `A bulk import can contain at most ${MAX_BULK_PRICE_ROWS} rows.`);
+  }
+
+  const errors: Array<{ row: number; message: string }> = [...parsed.errors];
+  const now = new Date();
+  const validRows: Array<{
+    row: number;
+    catalogItemCode: string;
+    asset: string;
+    amount: bigint;
+    effectiveFrom: Date;
+  }> = [];
+  const seen = new Map<string, number>();
+
+  for (const row of parsed.rows) {
+    try {
+      const catalogItemCode = assertCatalogItemCode(row.catalogItemCode);
+      const asset = assertAsset(row.asset);
+      const amount = parseStroopsAmount(row.amount);
+      const effectiveFrom = parseEffectiveFrom(row.effectiveFrom, now);
+      const key = `${catalogItemCode}|${asset}|${effectiveFrom.toISOString()}`;
+      const duplicateRow = seen.get(key);
+      if (duplicateRow !== undefined) {
+        errors.push({
+          row: row.row,
+          message: `Duplicate effectiveFrom for '${catalogItemCode}' (${asset}); already on row ${duplicateRow}.`,
+        });
+        continue;
+      }
+      seen.set(key, row.row);
+      validRows.push({ row: row.row, catalogItemCode, asset, amount, effectiveFrom });
+    } catch (error) {
+      errors.push({ row: row.row, message: error instanceof Error ? error.message : 'Invalid row.' });
+    }
+  }
+
+  if (errors.length > 0) {
+    errors.sort((a, b) => a.row - b.row);
+    throw new HttpError('VALIDATION_FAILED', 'CSV import failed validation.', { errors });
+  }
+  if (validRows.length === 0) {
+    throw new HttpError('INVALID_REQUEST', 'CSV contains no price rows.');
+  }
+
+  if (input.dryRun) {
+    return { dryRun: true, rowCount: validRows.length, prices: [] };
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const prices = await facilitiesRepo.createPriceVersions(
+        tx,
+        facilityId,
+        validRows.map(({ catalogItemCode, asset, amount, effectiveFrom }) => ({
+          catalogItemCode,
+          asset,
+          amount,
+          effectiveFrom,
+        })),
+      );
+      await auditService.record(tx, actor, {
+        entityType: 'FacilityPrice',
+        entityId: facilityId,
+        action: 'facility_price.bulk_imported',
+        fromState: null,
+        toState: 'published',
+        metadata: { facilityId, rowCount: prices.length },
+      });
+      return { dryRun: false, rowCount: prices.length, prices };
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -418,6 +547,14 @@ export interface EligibleFacility {
   openingHours: OpeningHours | null;
   /** IANA time zone used to evaluate openingHours, or null when unset. */
   timeZone: string | null;
+  /** The facility's public business phone, or null when not set (issue #522). */
+  contactPhone: string | null;
+  /** Accessibility attributes (issue #521) — each true, false, or null
+   * ("unknown"; never defaulted to false). */
+  stepFreeAccess: boolean | null;
+  accessibleToilet: boolean | null;
+  accessibleParking: boolean | null;
+  hearingLoop: boolean | null;
 }
 
 /**
@@ -532,6 +669,15 @@ export async function listEligibleFacilities(input: {
   asset?: string;
   at?: Date;
   openNow?: boolean;
+  /** Issue #526: case-insensitive substring match on the facility name,
+   * combinable with every other filter here. */
+  q?: string;
+  /** Issue #523: `price` requires `catalogItemCode` (enforced by the
+   * validation layer; checked again here for direct/service-level callers)
+   * and sorts ascending, price-on-request last, ties broken by distance
+   * then id, with the ordering and the `limit` both applied in the DB. */
+  sort?: 'distance' | 'price';
+  accessible?: AccessibilityFilterKey[];
 }): Promise<EligibleFacility[]> {
   const at = input.at ?? new Date();
   const limit = input.limit ?? DEFAULT_LIMIT;
@@ -540,16 +686,31 @@ export async function listEligibleFacilities(input: {
   const capabilityType =
     input.capabilityType ?? (input.type ? capabilityForFacilityType(input.type) : undefined);
 
+  const sortByPrice = input.sort === 'price';
+  if (sortByPrice && !input.catalogItemCode) {
+    throw new HttpError('SORT_PRICE_REQUIRES_CATALOG_ITEM', 'sort=price requires catalogItemCode.');
+  }
+  // Prices in different assets aren't comparable — sorting resolves exactly
+  // one asset (defaulting the same way price resolution elsewhere does).
+  const sortPrice = sortByPrice
+    ? { catalogItemCode: assertCatalogItemCode(input.catalogItemCode as string), asset: assertAsset(input.asset), at }
+    : undefined;
+
   const facilities = await facilitiesRepo.listEligibleFacilityProfiles({
     type: input.type,
     capabilityType,
     detail: input.detail,
     near: input.near,
     radiusKm: input.near ? (input.radiusKm ?? DEFAULT_RADIUS_KM) : undefined,
+    q: input.q,
+    sort: input.sort,
+    price: sortPrice,
     // openNow filters after the single read (still one query) and then applies
     // the caller's limit, so a closed row early in the list cannot hide an
-    // open row later. Normal queries keep the SQL limit.
+    // open row later. Normal queries keep the SQL limit (and, for sort=price,
+    // the SQL ORDER BY — the cheapest N, not the nearest N re-sorted).
     limit: input.openNow ? undefined : limit,
+    accessible: (input.accessible ?? []).map((key) => ACCESSIBILITY_FILTER_TO_COLUMN[key]),
   });
 
   const located = facilities.map((facility) => ({
@@ -562,6 +723,17 @@ export async function listEligibleFacilities(input: {
     priceOnRequest: true,
     openingHours: parseOpeningHours(facility.openingHours),
     timeZone: facility.timeZone,
+    contactPhone: facility.contactPhone,
+    stepFreeAccess: facility.stepFreeAccess,
+    accessibleToilet: facility.accessibleToilet,
+    accessibleParking: facility.accessibleParking,
+    hearingLoop: facility.hearingLoop,
+    // Only set when sort=price — the repo already resolved this facility's
+    // price in the same query; carried through so it doesn't need a second
+    // round trip below.
+    _priceAmount: facility.priceAmount,
+    _priceRetired: facility.priceRetired,
+    _priceEffectiveFrom: facility.priceEffectiveFrom,
   }));
 
   const eligible = input.openNow
@@ -570,7 +742,21 @@ export async function listEligibleFacilities(input: {
         .slice(0, limit)
     : located;
 
-  if (!input.catalogItemCode) return eligible;
+  if (!input.catalogItemCode) return eligible.map(stripInternalPriceFields);
+
+  if (sortByPrice) {
+    // Already resolved in the ordering query — no second round trip.
+    return eligible.map((facility) => {
+      const hasPrice = facility._priceAmount !== null && facility._priceRetired !== true;
+      return {
+        ...stripInternalPriceFields(facility),
+        price: hasPrice
+          ? { amount: facility._priceAmount as bigint, effectiveFrom: facility._priceEffectiveFrom as Date }
+          : null,
+        priceOnRequest: !hasPrice,
+      };
+    });
+  }
 
   const catalogItemCode = assertCatalogItemCode(input.catalogItemCode);
   const asset = assertAsset(input.asset);
@@ -588,13 +774,24 @@ export async function listEligibleFacilities(input: {
 
   return eligible.map((facility) => {
     const row = byFacility.get(facility.facilityId);
-    if (!row) return facility;
+    const base = stripInternalPriceFields(facility);
+    if (!row) return base;
     return {
-      ...facility,
+      ...base,
       price: { amount: row.amount, effectiveFrom: row.effectiveFrom },
       priceOnRequest: false,
     };
   });
+}
+
+/** Drops the internal `_priceAmount`/`_priceRetired` carriers used only to
+ * pass the sort=price query's already-resolved price through without a
+ * second round trip — never part of the public `EligibleFacility` shape. */
+function stripInternalPriceFields<
+  T extends { _priceAmount?: unknown; _priceRetired?: unknown; _priceEffectiveFrom?: unknown },
+>(facility: T): Omit<T, '_priceAmount' | '_priceRetired' | '_priceEffectiveFrom'> {
+  const { _priceAmount, _priceRetired, _priceEffectiveFrom, ...rest } = facility;
+  return rest;
 }
 /**
  * The matching query in the issue's terms: *given an order's kind*, return
@@ -626,6 +823,9 @@ export interface CreateFacilityInput {
   name: string;
   type: FacilityType;
   capabilities: FacilityCapabilityInput[];
+  /** Issue #522: optional at creation (already validated/normalised to
+   * E.164 by the route's Zod schema). */
+  contactPhone?: string;
 }
 
 export interface CreatedFacility {
@@ -635,6 +835,7 @@ export interface CreatedFacility {
   type: FacilityType;
   capabilities: { id: string; capabilityType: CapabilityType; detail: string | null }[];
   createdAt: Date;
+  contactPhone: string | null;
 }
 
 /**
@@ -701,7 +902,12 @@ export async function createFacilityAccount(
   try {
     return await prisma.$transaction(async (tx) => {
       const user = await facilitiesRepo.createFacilityUser(tx, { email, passwordHash, emailVerifiedAt: new Date() });
-      const facility = await facilitiesRepo.createFacilityProfile(tx, { userId: user.id, name, type: input.type });
+      const facility = await facilitiesRepo.createFacilityProfile(tx, {
+        userId: user.id,
+        name,
+        type: input.type,
+        ...(input.contactPhone !== undefined ? { contactPhone: input.contactPhone } : {}),
+      });
       const rows = await facilitiesRepo.createFacilityCapabilities(tx, facility.id, capabilities);
       await auditService.record(tx, actor, {
         entityType: 'FacilityProfile',
@@ -726,6 +932,7 @@ export async function createFacilityAccount(
           detail: row.detail,
         })),
         createdAt: facility.createdAt,
+        contactPhone: facility.contactPhone,
       };
     });
   } catch (error) {

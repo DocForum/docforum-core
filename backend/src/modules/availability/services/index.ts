@@ -94,8 +94,12 @@ export interface GenerateSlotsInput {
    *   The doctor's local wall-clock hours are interpreted in this zone.
    *   If omitted, defaults to UTC (backward-compatible). */
   timeZone?: string;
-  startHour: number; // 0-23, local wall-clock
-  endHour: number; // 0-23, local wall-clock, exclusive
+  /** Window as whole local hours (0-23 start, 1-24 exclusive end), or ... */
+  startHour?: number;
+  endHour?: number;
+  /** ... as local `HH:MM` (minutes a multiple of 5; `24:00` ends the day). Issue #492. */
+  startTime?: string;
+  endTime?: string;
   slotLengthMinutes: number;
 }
 

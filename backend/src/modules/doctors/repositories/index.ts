@@ -36,6 +36,28 @@ export function findSpecialties(options: { includeRetired?: boolean } = {}) {
   });
 }
 
+/**
+ * Issue #366: verified-doctor counts per specialty in one grouped query.
+ * The eligibility condition matches `GET /doctors` (verified profile,
+ * accepting new bookings, active account), so the count and public search
+ * can never disagree. Counts doctor-specialty links, not doctors overall.
+ */
+export function countVerifiedDoctorsBySpecialty(specialtyIds: string[]) {
+  if (specialtyIds.length === 0) return Promise.resolve([]);
+  return prisma.doctorSpecialty.groupBy({
+    by: ['specialtyId'],
+    where: {
+      specialtyId: { in: specialtyIds },
+      doctorProfile: {
+        verificationStatus: 'verified',
+        acceptingNewBookings: true,
+        user: { deactivatedAt: null, deletedAt: null },
+      },
+    },
+    _count: { _all: true },
+  });
+}
+
 export function findSpecialtiesByIds(ids: string[], db: DbClient = prisma) {
   return db.specialty.findMany({
     where: { id: { in: ids } },
@@ -454,8 +476,12 @@ export function updateVerificationStatus(db: DbClient, id: string, status: Verif
  * still active. Selection among them happens in the referrals module —
  * this module only answers "who is eligible?".
  */
-export function findEligibleDoctorsForSpecialty(specialtyId: string, excludeDoctorProfileIds: string[]) {
-  return prisma.doctorSpecialty.findMany({
+export function findEligibleDoctorsForSpecialty(
+  specialtyId: string,
+  excludeDoctorProfileIds: string[],
+  db: DbClient = prisma,
+) {
+  return db.doctorSpecialty.findMany({
     where: {
       specialtyId,
       ...(excludeDoctorProfileIds.length > 0 ? { doctorProfileId: { notIn: excludeDoctorProfileIds } } : {}),

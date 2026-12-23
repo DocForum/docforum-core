@@ -6,6 +6,7 @@
 // that file's header for why. Own port (5442) so it runs alongside the
 // other integration files.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -275,6 +276,9 @@ describe('patient data export', () => {
     expect(status.body).toMatchObject({ status: 'ready', schemaVersion: 1, failure: null });
     expect(status.body.downloadUrl).toBe(`/patients/me/export/${exportId}/download`);
     expect(new Date(status.body.expiresAt).getTime()).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
+    // Issue #370: the status advertises the exact size and SHA-256 of the bundle.
+    expect(status.body.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(status.body.sizeBytes).toBeGreaterThan(0);
 
     const res = await download(alice.token, exportId);
     expect(res.status).toBe(200);
@@ -282,6 +286,10 @@ describe('patient data export', () => {
     expect(res.headers['content-disposition']).toContain(`docforum-export-${exportId}.json`);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(Number(res.headers['content-length'])).toBe(Buffer.byteLength(res.body));
+    expect(Number(res.headers['content-length'])).toBe(status.body.sizeBytes);
+    // Digest header and status checksum both match the bytes actually served.
+    expect(res.headers.digest).toBe(`sha-256=${status.body.sha256}`);
+    expect(createHash('sha256').update(res.body, 'utf8').digest('hex')).toBe(status.body.sha256);
 
     const bundle = JSON.parse(res.body);
     expect(bundle.format).toBe('docforum.patient-export');
@@ -313,6 +321,7 @@ describe('patient data export', () => {
       labOrderId: aliceLabOrder.id,
       status: 'escrowed',
       amount: '12345678901',
+      amountDecimal: '1234.5678901',
       assetCode: 'XLM',
       escrowId: '42',
       stellarTxHash: 'a'.repeat(64),
@@ -337,6 +346,7 @@ describe('patient data export', () => {
     expect(record.chunkCount).toBeNull();
     expect(record.bundleObjectKey).toBe(`patient-exports/${exportId}/1.json`);
     expect(record.bundleContentType).toBe('application/json');
+    expect(record.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(await prisma.patientExportChunk.count({ where: { exportId } })).toBe(0);
 
     const objects = await memoryObjects();
@@ -344,6 +354,7 @@ describe('patient data export', () => {
     expect(stored).toBeTruthy();
     expect(stored!.contentType).toBe('application/json');
     expect(stored!.body.byteLength).toBe(record.sizeBytes);
+    expect(record.sha256).toBe(createHash('sha256').update(stored!.body).digest('hex'));
     // The bundle is complete, valid JSON and spans multiple writer chunks
     // (CHUNK_BYTES is small) even though object storage gets one buffer.
     const parsed = JSON.parse(stored!.body.toString('utf8'));
@@ -356,6 +367,21 @@ describe('patient data export', () => {
     // The object key is never exposed through the API.
     const status = await request(app).get(`/patients/me/export/${exportId}`).set('Authorization', `Bearer ${alice.token}`);
     expect(status.body).not.toContain(record.bundleObjectKey!);
+  });
+
+  it('returns null checksum and omits Digest for exports generated before checksums (issue #370)', async () => {
+    const exportId = await requestAndGenerate(alice.token);
+    await prisma.patientExport.update({ where: { id: exportId }, data: { sha256: null } });
+
+    const status = await request(app).get(`/patients/me/export/${exportId}`).set('Authorization', `Bearer ${alice.token}`);
+    expect(status.status).toBe(200);
+    expect(status.body.sha256).toBeNull();
+    expect(status.body.sizeBytes).toBeGreaterThan(0);
+
+    const res = await download(alice.token, exportId);
+    expect(res.status).toBe(200);
+    expect(res.headers.digest).toBeUndefined();
+    expect(Number(res.headers['content-length'])).toBe(Buffer.byteLength(res.body));
   });
 
   it('pages large section histories and stores the complete bundle once', async () => {
@@ -474,7 +500,7 @@ describe('patient data export', () => {
     expect(refused.status).toBe(410);
     expect(refused.body).toContain('EXPORT_EXPIRED');
     const status = await request(app).get(`/patients/me/export/${aliceExport}`).set('Authorization', `Bearer ${alice.token}`);
-    expect(status.body).toMatchObject({ status: 'expired', downloadUrl: null, sizeBytes: null });
+    expect(status.body).toMatchObject({ status: 'expired', downloadUrl: null, sizeBytes: null, sha256: null });
 
     const result = await patients.expireExports();
     expect(result.expired).toBeGreaterThanOrEqual(1);

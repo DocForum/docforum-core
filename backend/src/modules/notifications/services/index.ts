@@ -17,6 +17,10 @@ import { logger } from '../../../logger';
 import * as notificationsRepo from '../repositories';
 import { notificationBroker } from './fanout';
 
+// Read-notification retention (issue #449), called by
+// src/jobs/notification-prune.ts.
+export { pruneReadNotifications } from './prune';
+
 // Cross-instance real-time fan-out (issue #330), exposed through this
 // module's service surface for src/server.ts and src/health/readiness.ts.
 export { getNotificationFanoutState, startNotificationFanout } from './fanout';
@@ -169,9 +173,15 @@ export async function notify<T extends NotificationType>(
   return notification;
 }
 
+// Issue #548: `types` filters both list endpoints DB-side, alongside
+// `unreadOnly`. A cursor is only valid under the same filter it was issued
+// under — paging with a different `type` than the page that produced the
+// cursor silently skips or repeats rows, since the cursor only encodes
+// `(createdAt, id)`, not which filter produced it. Callers must keep the
+// filter fixed across a paging sequence.
 export async function listMyNotifications(
   userId: string,
-  options: { unreadOnly: boolean; limit: number; cursor?: string },
+  options: { unreadOnly: boolean; limit: number; cursor?: string; types?: NotificationType[] },
 ) {
   const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
   const rows = await notificationsRepo.listNotifications(userId, { ...options, cursor });
@@ -180,8 +190,8 @@ export async function listMyNotifications(
   return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]) : null };
 }
 
-export function getUnreadCount(userId: string) {
-  return notificationsRepo.countUnread(userId);
+export function getUnreadCount(userId: string, types?: NotificationType[]) {
+  return notificationsRepo.countUnread(userId, types);
 }
 
 export async function markMyNotificationRead(userId: string, id: string) {
@@ -194,11 +204,11 @@ export function markAllMyNotificationsRead(userId: string) {
   return notificationsRepo.markAllNotificationsRead(userId);
 }
 
-function encodeCursor(notification: { createdAt: Date; id: string }): string {
+export function encodeCursor(notification: { createdAt: Date; id: string }): string {
   return Buffer.from(`${notification.createdAt.toISOString()}|${notification.id}`).toString('base64url');
 }
 
-function decodeCursor(value: string): { createdAt: Date; id: string } {
+export function decodeCursor(value: string): { createdAt: Date; id: string } {
   try {
     const decoded = Buffer.from(value, 'base64url').toString('utf8');
     const separator = decoded.indexOf('|');
