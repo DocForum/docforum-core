@@ -19,7 +19,7 @@
   "author": "DocForum",
   "license": "Apache-2.0",
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^7.1.2"
   },
   "dependencies": {}
 }
