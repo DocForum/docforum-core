@@ -12,6 +12,7 @@ import {
   signupWithInviteSchema,
   totpCodeSchema,
   updateLocaleSchema,
+  updatePhoneSchema,
   verifyEmailSchema,
   verifyTwoFactorSchema,
 } from '../validation';
@@ -21,6 +22,7 @@ import { readCsrfHeader } from '../../../middleware/csrf';
 import { getParam } from '../../../request-params';
 import { resolveLocale } from '../../../i18n';
 import { auditActor } from '../../../middleware/request-id';
+import { expectedVersion, setVersionEtag } from '../../../middleware/optimistic-concurrency';
 
 const REFRESH_COOKIE = 'docforum_refresh';
 const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30d — matches config.jwt.refreshTtl
@@ -227,6 +229,21 @@ export async function confirmPasswordReset(req: Request, res: Response) {
   // still holds the old one isn't left sending a dead token.
   res.clearCookie(REFRESH_COOKIE, config.cookie);
   res.status(200).json({ message: 'Password updated. Please sign in with your new password.' });
+}
+
+/** `GET /auth/phone` — caller's phone number and version ETag (issue #450). */
+export async function getPhone(req: Request, res: Response) {
+  const view = await authService.getMyPhone(requireUserId(req));
+  setVersionEtag(res, view.version);
+  res.status(200).json(view);
+}
+
+/** `PATCH /auth/phone` — set or clear the caller's phone (issue #450). */
+export async function updatePhone(req: Request, res: Response) {
+  const { phone } = updatePhoneSchema.parse(req.body);
+  const view = await authService.updateMyPhone(requireUserId(req), expectedVersion(req), phone);
+  setVersionEtag(res, view.version);
+  res.status(200).json(view);
 }
 
 /** `POST /auth/password` — Authenticated password change (Phase 8, issue #270). */

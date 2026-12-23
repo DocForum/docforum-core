@@ -400,7 +400,7 @@ export const ERROR_CATALOGUE = {
   UNSUPPORTED_LOCALE: {
     status: 400,
     module: 'auth',
-    message: 'That language is not supported.',
+    message: 'That language is not supported. Supported languages are English and French.',
     meaning: 'The requested preferred language is not in the supported list (en, fr).',
     guidance: 'Send one of the supported locale values; the list comes from the i18n module.',
   },
@@ -424,6 +424,13 @@ export const ERROR_CATALOGUE = {
     message: 'This token has expired.',
     meaning: 'The token passed its TTL.',
     guidance: 'Request a new token.',
+  },
+  INVALID_PHONE: {
+    status: 400,
+    module: 'auth',
+    message: 'Phone number must be a valid E.164 number.',
+    meaning: 'The supplied phone number could not be normalised to E.164.',
+    guidance: 'Send a number in E.164 form, for example +2348000000000, or null to clear it.',
   },
   INVALID_VERIFICATION_TOKEN: {
     status: 400,
@@ -2080,6 +2087,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'A timestamp query parameter could not be parsed.',
     guidance: 'Send an ISO-8601 timestamp.',
   },
+  SORT_PRICE_REQUIRES_CATALOG_ITEM: {
+    status: 400,
+    module: 'facilities',
+    message: 'sort=price requires catalogItemCode.',
+    meaning: 'Prices in different assets are not comparable, so sorting by price needs a priced catalog item.',
+    guidance: 'Send catalogItemCode (and optionally asset) together with sort=price.',
+  },
   PRICE_EFFECTIVE_FROM_CONFLICT: {
     status: 409,
     module: 'facilities',
@@ -2465,6 +2479,13 @@ export const ERROR_CATALOGUE = {
     message: 'Too many open notification streams. Close one and try again.',
     meaning: 'The per-user concurrent stream limit was reached.',
     guidance: 'Close an existing stream before opening another.',
+  },
+  SMS_PHONE_REQUIRED: {
+    status: 400,
+    module: 'notifications',
+    message: 'Set a phone number before changing SMS consent.',
+    meaning: 'The caller has no phone number on the account.',
+    guidance: 'Set a phone number with PATCH /auth/phone, then retry.',
   },
 
   // ---------------------------------------------------------------------------

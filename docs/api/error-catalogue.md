@@ -82,6 +82,7 @@ This page is generated — edit the catalogue and run
 | `INVALID_EMAIL` | 400 | The supplied address is not a valid email. | Send a valid, normalised email address. |
 | `INVALID_MFA_TOKEN` | 401 | The short-lived mfaToken is missing, expired or not for this account. | Sign in again to obtain a fresh mfaToken. |
 | `INVALID_PASSWORD_RESET_TOKEN` | 400 | The reset token is unknown, already used or expired. | Request a new password-reset email. |
+| `INVALID_PHONE` | 400 | The supplied phone number could not be normalised to E.164. | Send a number in E.164 form, for example +2348000000000, or null to clear it. |
 | `INVALID_TOKEN` | 400 | A single-use token is unknown or malformed. | Request a new token through the flow that issued it. |
 | `INVALID_TOTP_CODE` | 401 | The TOTP or recovery code presented at login was wrong or expired. | Retry with the current code from the authenticator app, or a recovery code. |
 | `INVALID_TOTP_ENROLLMENT_CODE` | 400 | The code presented while confirming 2FA enrolment was wrong or expired. | Retry with a current code from the authenticator app. |
@@ -381,6 +382,7 @@ This page is generated — edit the catalogue and run
 | `NOT_FACILITY_OWNER` | 403 | The caller is not the owner of the facility whose prices are being changed. | Use the owning facility account. |
 | `PRICE_EFFECTIVE_FROM_CONFLICT` | 409 | Price versions are unique per item, asset and effective date. | Use a different effectiveFrom. |
 | `PRICE_ON_REQUEST` | 422 | The facility has not published a price for the catalog item. | Send a manual amount, or choose a facility that published a price. |
+| `SORT_PRICE_REQUIRES_CATALOG_ITEM` | 400 | Prices in different assets are not comparable, so sorting by price needs a priced catalog item. | Send catalogItemCode (and optionally asset) together with sort=price. |
 | `VERIFY_RATE_LIMITED` | 429 | The facility verification throttle is exhausted. | Wait before retrying. |
 
 ## Payments
@@ -439,6 +441,7 @@ This page is generated — edit the catalogue and run
 |---|---|---|---|
 | `INVALID_NOTIFICATION_PAYLOAD` | 400 | A notification payload does not match its template. | Fix the payload fields described in message. |
 | `NOTIFICATION_NOT_FOUND` | 404 | No notification matches the identifier for this caller. | Refresh the inbox. |
+| `SMS_PHONE_REQUIRED` | 400 | The caller has no phone number on the account. | Set a phone number with PATCH /auth/phone, then retry. |
 | `STREAM_LIMIT` | 429 | The per-user concurrent stream limit was reached. | Close an existing stream before opening another. |
 
 ## Medications

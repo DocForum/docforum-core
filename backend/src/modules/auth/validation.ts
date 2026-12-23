@@ -127,3 +127,8 @@ export const confirmEmailChangeSchema = z.object({
 export const updateLocaleSchema = z.object({
   locale: z.string().trim().min(1, 'locale is required.'),
 });
+
+// Phase 6, issue #450 — set or clear the caller's phone number.
+export const updatePhoneSchema = z.object({
+  phone: z.union([z.string(), z.null()]),
+});
