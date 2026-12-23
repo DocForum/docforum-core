@@ -23,7 +23,7 @@ import { resolveEscrowPayee } from './payout-privacy';
 import { getMyPatientProfile, getPatientUserIdByProfileId, findPatientProfileByUserId, paginate, type PatientExportSection } from '../../patients/services';
 import { findFacilityProfileByUserId, findFacilityProfileById, getFacilityNamesByIds } from '../../facilities/services';
 import { prisma } from '../../../db/prisma-client';
-import { parseStroopsAmount } from '../../../utils/stroops';
+import { formatSmallestUnit, parseStroopsAmount } from '../../../utils/stroops';
 import * as auditService from '../../audit/services';
 import * as flagsService from '../../flags/services';
 import * as notificationsService from '../../notifications/services';
@@ -433,6 +433,20 @@ function serializeAsset(code: string) {
   return { type: code === 'XLM' ? 'native' : 'issued', code };
 }
 
+/** Decimals for an asset code from the environment's allowlist, or undefined
+ * when the asset is no longer configured (never guess a scale). */
+function decimalsForAsset(assetCode: string): number | undefined {
+  return config.payments.assets.find((asset) => asset.code === assetCode)?.decimals;
+}
+
+/** Issue #368: exact decimal form of a smallest-unit amount for its asset, so
+ * clients do not have to scale it themselves. Null when the asset is not in
+ * this environment's allowlist. BigInt/string only — never Number. */
+export function amountDecimalForAsset(amount: bigint, assetCode: string): string | null {
+  const decimals = decimalsForAsset(assetCode);
+  return decimals === undefined ? null : formatSmallestUnit(amount, decimals);
+}
+
 function serializePayment(payment: PaymentIntent) {
   return {
     id: payment.id,
@@ -440,6 +454,7 @@ function serializePayment(payment: PaymentIntent) {
     orderId: payment.prescriptionId ?? payment.labOrderId,
     status: payment.status,
     amount: payment.amount.toString(),
+    amountDecimal: amountDecimalForAsset(payment.amount, payment.assetCode),
     assetCode: payment.assetCode,
     asset: serializeAsset(payment.assetCode),
     escrowId: payment.escrowId?.toString() ?? null,
@@ -484,12 +499,20 @@ export async function listFacilityPaymentLedger(userId: string, filters: Payment
     ...page,
     totals: [...totalsByAsset.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([code, byStatus]) => ({
-        asset: serializeAsset(code),
-        escrowed: (byStatus.get('escrowed') ?? 0n).toString(),
-        released: (byStatus.get('released') ?? 0n).toString(),
-        refunded: (byStatus.get('refunded') ?? 0n).toString(),
-      })),
+      .map(([code, byStatus]) => {
+        const escrowed = byStatus.get('escrowed') ?? 0n;
+        const released = byStatus.get('released') ?? 0n;
+        const refunded = byStatus.get('refunded') ?? 0n;
+        return {
+          asset: serializeAsset(code),
+          escrowed: escrowed.toString(),
+          escrowedDecimal: amountDecimalForAsset(escrowed, code),
+          released: released.toString(),
+          releasedDecimal: amountDecimalForAsset(released, code),
+          refunded: refunded.toString(),
+          refundedDecimal: amountDecimalForAsset(refunded, code),
+        };
+      }),
   };
 }
 
@@ -1042,10 +1065,11 @@ export function refundEscrowForUnfulfilledOrder(input: {
  * platform's signing secrets never touch a PaymentIntent row and can't
  * appear here. BigInts are strings, matching the HTTP API. Version 2
  * (issue #79) renames `amountStroops` to `amount` and adds `assetCode`.
+ * Version 3 (issue #368) adds `amountDecimal`.
  */
 export const paymentsExportSection: PatientExportSection = {
   name: 'payments',
-  version: 2,
+  version: 3,
   pages(subject, pageSize) {
     return paginate(
       pageSize,
@@ -1059,6 +1083,7 @@ export const paymentsExportSection: PatientExportSection = {
           labOrderId: row.labOrderId,
           status: row.status,
           amount: row.amount.toString(),
+          amountDecimal: amountDecimalForAsset(row.amount, row.assetCode),
           assetCode: row.assetCode,
           facility: { id: row.facilityId, name: facilityNames.get(row.facilityId) ?? null },
           escrowId: row.escrowId?.toString() ?? null,
