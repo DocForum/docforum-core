@@ -1,0 +1,5 @@
+{
+  "errors.EMAIL_NOT_VERIFIED": "Verify your email address before continuing.",
+  "errors.NOT_FOUND": "Not found.",
+  "notifications.passwordReset.body": "Open this link within {minutes, plural, one {# minute} other {# minutes}}: {link}"
+}
