@@ -43,7 +43,7 @@ authRouter.post('/change-email/confirm', authController.confirmEmailChange);
 
 // Phase 6, issue #450 — the caller's phone number. GET returns the strong
 // ETag that PATCH must send back in If-Match.
-authRouter.get('/phone', authenticate, authController.getPhone);
+authRouter.get('/phone', apiRateLimit, authenticate, authController.getPhone);
 authRouter.patch('/phone', apiRateLimit, authenticate, requireIfMatch, authController.updatePhone);
 
 // Phase 8, issue #35 — admin escape hatch for a lock a legitimate user is
