@@ -28,6 +28,7 @@ model Notification {
 
   @@index([userId, createdAt, id])
   @@index([userId, readAt, createdAt, id])
+  @@index([readAt])
 }
 
 model OutboxEvent {
@@ -74,6 +75,7 @@ model NotificationDelivery {
 
   notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
 
+  @@index([notificationId])
   @@index([channel, status, createdAt])
   @@index([destination, channel])
 }

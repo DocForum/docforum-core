@@ -293,6 +293,7 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `PRESCRIPTION_DUPLICATE_DRUG` | 400 | The same drug appears more than once in one prescription, whatever its dosage. | List each drug once. A correction is a new prescription with supersedesPrescriptionId. |
 | `PRESCRIPTION_EMPTY` | 400 | Fulfillment was requested for a prescription with no items. | Issue the prescription with at least one item. |
 | `PRESCRIPTION_NOT_FOUND` | 404 | No prescription matches the identifier. | Check the prescription id. |
 
@@ -443,6 +444,8 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `MEDICATION_DUPLICATE` | 409 | An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue. | Pick different variant fields, or update the existing row instead. |
+| `MEDICATION_NOT_FOUND` | 404 | No medication matches the identifier. | Check the medication id. |
 | `MEDICATION_QUERY_TOO_SHORT` | 400 | The medication autocomplete query is too short to be useful. | Send at least two characters. |
 | `UNKNOWN_MEDICATION` | 400 | A prescription item named medication ids not in the catalogue. | Pick ids from GET /medications, or use the unlisted-medication path. |
 
@@ -469,4 +472,5 @@ This page is generated — edit the catalogue and run
 
 | Code | HTTP | Meaning | Client guidance |
 |---|---|---|---|
+| `LAB_TEST_DUPLICATE` | 409 | An admin tried to create a lab test whose code or name is already in the catalogue. | Pick a different code/name, or update the existing row instead. |
 | `LAB_TEST_NOT_FOUND` | 404 | No lab test matches the catalog code. | Pick a code from the lab test catalogue. |

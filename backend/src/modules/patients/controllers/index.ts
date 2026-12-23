@@ -59,6 +59,9 @@ export async function downloadExport(req: Request, res: Response) {
     'Content-Length': String(download.sizeBytes),
     'Content-Disposition': `attachment; filename="${download.filename}"`,
     'Cache-Control': 'no-store',
+    // Issue #370: `Digest` in the RFC 3230 shape `sha-256=<hex>`. Legacy
+    // exports without a stored checksum omit the header rather than guess.
+    ...(download.sha256 ? { Digest: `sha-256=${download.sha256}` } : {}),
   });
 
   try {
