@@ -47,7 +47,7 @@ jobs:
       run:
         working-directory: docs/site
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Nothing here needs to write git state back; the build reads the
           # tree and fetches sibling docs over HTTPS.
