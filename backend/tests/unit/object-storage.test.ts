@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   NoSuchKey,
   PutObjectCommand,
   type S3Client,
@@ -69,6 +70,14 @@ describe('S3ObjectStorage', () => {
     expect(sent[0]).toBeInstanceOf(DeleteObjectCommand);
     expect((sent[0] as DeleteObjectCommand).input).toEqual({ Bucket: 'bucket', Key: 'lab-results/abc' });
   });
+
+  it('probes reachability with a single HEAD on the bucket (issue #367)', async () => {
+    const { client, sent } = fakeClient(() => ({}));
+    await new S3ObjectStorage(client, 'docforum-lab-results').headBucket();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toBeInstanceOf(HeadBucketCommand);
+    expect((sent[0] as HeadBucketCommand).input).toEqual({ Bucket: 'docforum-lab-results' });
+  });
 });
 
 describe('MemoryObjectStorage', () => {
@@ -80,5 +89,9 @@ describe('MemoryObjectStorage', () => {
     expect((await storage.getObject('k'))?.body.toString()).toBe('abc');
     await storage.deleteObject('k');
     expect(await storage.getObject('k')).toBeNull();
+  });
+
+  it('reports reachable for the local/test driver (issue #367)', async () => {
+    await expect(new MemoryObjectStorage().headBucket()).resolves.toBeUndefined();
   });
 });
