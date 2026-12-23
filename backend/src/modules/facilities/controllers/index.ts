@@ -48,6 +48,11 @@ function serializeEligible(facility: facilitiesService.EligibleFacility) {
     distanceKm: facility.distanceKm,
     openingHours: facility.openingHours,
     timeZone: facility.timeZone,
+    contactPhone: facility.contactPhone,
+    stepFreeAccess: facility.stepFreeAccess,
+    accessibleToilet: facility.accessibleToilet,
+    accessibleParking: facility.accessibleParking,
+    hearingLoop: facility.hearingLoop,
     priceOnRequest: facility.priceOnRequest,
     price: facility.price
       ? {
