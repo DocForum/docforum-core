@@ -21,6 +21,7 @@ export * from './labResults';
 export * from './log';
 export * from './loginThrottle';
 export * from './notificationFanout';
+export * from './notificationRetention';
 export * from './objectStorage';
 export { notifications } from './notifications';
 export * from './orders';

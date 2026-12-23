@@ -199,6 +199,7 @@ Every route also passes the application middleware, in order:
 | `GET /facilities/me/prices` | `facility` | `authenticate` | — | — | — |
 | `POST /facilities/me/verify-order` | `facility` | `authenticate` | — | — | — |
 | `POST /facilities/me/prices` | `facility` | `authenticate` | yes | — | — |
+| `POST /facilities/me/prices/bulk` | `facility` | `authenticate` | yes | — | `(anonymous)`, `textParser` |
 | `POST /facilities/me/prices/retire` | `facility` | `authenticate` | yes | — | — |
 | `POST /facilities/:facilityId/capabilities` | `admin` | `authenticate` | — | — | — |
 | `DELETE /facilities/:facilityId/capabilities/:capabilityId` | `admin` | `authenticate` | — | — | — |

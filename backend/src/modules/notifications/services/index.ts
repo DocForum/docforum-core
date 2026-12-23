@@ -17,6 +17,10 @@ import { logger } from '../../../logger';
 import * as notificationsRepo from '../repositories';
 import { notificationBroker } from './fanout';
 
+// Read-notification retention (issue #449), called by
+// src/jobs/notification-prune.ts.
+export { pruneReadNotifications } from './prune';
+
 // Cross-instance real-time fan-out (issue #330), exposed through this
 // module's service surface for src/server.ts and src/health/readiness.ts.
 export { getNotificationFanoutState, startNotificationFanout } from './fanout';

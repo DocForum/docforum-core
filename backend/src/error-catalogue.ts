@@ -7,8 +7,9 @@
 // prevents.
 //
 // `message` is the default human-readable text for the code. Call sites may
-// pass a more specific message, and (when a translation exists) the localized
-// text for the code wins; `message` is kept in the envelope for backwards
+// pass a more specific message, which English responses keep; for another
+// locale with a translation, the localized text for the code wins (see
+// `localizedErrorMessage`). `message` is kept in the envelope for backwards
 // compatibility, so clients must branch on `code`, never on `message`.
 //
 // The generated catalogue page is `docs/api/error-catalogue.md`
@@ -1583,6 +1584,13 @@ export const ERROR_CATALOGUE = {
     message: 'This prescription has no items to fulfill.',
     meaning: 'Fulfillment was requested for a prescription with no items.',
     guidance: 'Issue the prescription with at least one item.',
+  },
+  PRESCRIPTION_DUPLICATE_DRUG: {
+    status: 400,
+    module: 'prescriptions',
+    message: 'Duplicate drug in prescription.',
+    meaning: 'The same drug appears more than once in one prescription, whatever its dosage.',
+    guidance: 'List each drug once. A correction is a new prescription with supersedesPrescriptionId.',
   },
 
   // ---------------------------------------------------------------------------

@@ -81,6 +81,9 @@ export interface PatientExportView {
   generatedAt: Date | null;
   expiresAt: Date | null;
   sizeBytes: number | null;
+  /** Issue #370: lowercase hex SHA-256 of the bundle, or null when unknown
+   * (an export generated before checksums existed). */
+  sha256: string | null;
   failure: { code: string; section: string | null } | null;
   downloadUrl: string | null;
 }
@@ -105,6 +108,7 @@ function toView(record: PatientExport, now = new Date()): PatientExportView {
     generatedAt: record.generatedAt,
     expiresAt: record.expiresAt,
     sizeBytes: status === 'ready' ? record.sizeBytes : null,
+    sha256: status === 'ready' ? record.sha256 : null,
     failure: record.failureCode ? { code: record.failureCode, section: record.failedSection } : null,
     downloadUrl: status === 'ready' ? `/patients/me/export/${record.id}/download` : null,
   };
@@ -147,6 +151,8 @@ export async function getMyExport(userId: string, exportId: string): Promise<Pat
 export interface ExportDownload {
   filename: string;
   sizeBytes: number;
+  /** Issue #370: SHA-256 hex of the bytes served, or null for legacy exports. */
+  sha256: string | null;
   /** Yields the stored artifact (object-storage bundle or fallback chunks in
    * order). Throws if the artifact disappears before/during the read (cleanup
    * raced the download). */
@@ -189,6 +195,7 @@ export async function openMyExportDownload(userId: string, exportId: string): Pr
   return {
     filename: `docforum-export-${record.id}.json`,
     sizeBytes: record.sizeBytes,
+    sha256: record.sha256,
     async *chunks() {
       if (bundleObjectKey) {
         const object = await getObjectStorage().getObject(bundleObjectKey);
@@ -291,6 +298,7 @@ async function generateClaimedExport(
     generatedAt,
     expiresAt: new Date(generatedAt.getTime() + exportTtlMs()),
     sizeBytes: writer.totalBytes,
+    sha256: writer.sha256,
     chunkCount: useObjectStorage ? null : writer.chunkCount,
     bundleObjectKey: objectKey,
     bundleContentType: useObjectStorage ? EXPORT_CONTENT_TYPE : null,

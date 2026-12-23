@@ -267,4 +267,53 @@ describe('login brute-force protection', () => {
     expect(removed).toBe(2);
     expect(await prisma.loginAttempt.count()).toBe(0);
   });
+
+  // Issue #466: the shared and auth error codes answer in French when the
+  // client asks for it, and English responses are unchanged.
+  it('answers bad, throttled and weak-password requests in French with Accept-Language: fr, English unchanged', async () => {
+    await resetThrottleState();
+    const email = await signupPatient('french');
+
+    const badFr = await login(email, 'wrong-password-here').set('Accept-Language', 'fr');
+    expect(badFr.status).toBe(401);
+    expect(badFr.body).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Adresse e-mail ou mot de passe incorrect.' });
+    const badEn = await login(email, 'wrong-password-here');
+    expect(badEn.status).toBe(401);
+    expect(badEn.body).toEqual({ code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' });
+
+    await resetThrottleState();
+    for (let i = 0; i < 5; i += 1) {
+      await login(email, 'wrong-password-here');
+    }
+    const throttledFr = await login(email).set('Accept-Language', 'fr-FR, en;q=0.5');
+    expect(throttledFr.status).toBe(429);
+    expect(throttledFr.headers['retry-after']).toMatch(/^\d+$/);
+    expect(throttledFr.body).toEqual({
+      code: 'LOGIN_THROTTLED',
+      message: 'Trop de tentatives de connexion infructueuses. Réessayez plus tard.',
+    });
+    const throttledEn = await login(email);
+    expect(throttledEn.status).toBe(429);
+    expect(throttledEn.body.code).toBe('LOGIN_THROTTLED');
+    expect(throttledEn.body.message).toMatch(/^Too many failed login attempts\. Try again in \d+s\.$/);
+    await resetThrottleState();
+
+    const weakSignup = {
+      role: 'patient',
+      email: `throttle-weak-${runId}@example.com`,
+      password: 'short',
+      fullName: 'Throttle weak',
+    };
+    const weakFr = await request(app).post('/auth/signup').set('Accept-Language', 'fr').send(weakSignup);
+    expect(weakFr.status).toBe(400);
+    expect(weakFr.body.code).toBe('PASSWORD_TOO_SHORT');
+    expect(weakFr.body.message).toBe('Le mot de passe est trop court.');
+    expect(weakFr.body.details.fields).toEqual([
+      expect.objectContaining({ path: 'password', code: 'PASSWORD_TOO_SHORT' }),
+    ]);
+    const weakEn = await request(app).post('/auth/signup').send(weakSignup);
+    expect(weakEn.status).toBe(400);
+    expect(weakEn.body.code).toBe('PASSWORD_TOO_SHORT');
+    expect(weakEn.body.message).toMatch(/^Password must be at least \d+ characters long\.$/);
+  });
 });
