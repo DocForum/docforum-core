@@ -182,17 +182,16 @@ evaluated here.
 
 | Variable | Default | Unit | Required in production | Description |
 |---|---|---|---|---|
-| `EMAIL_ENABLED` | `false` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `EMAIL_FROM` | `DocForum <noreply@docforum.local>` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `POSTMARK_SERVER_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `POSTMARK_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SENDGRID_FROM_EMAIL` | *(empty)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SMS_ENABLED` | `false` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `SMS_DAILY_CAP` | `5` | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_ACCOUNT_SID` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_AUTH_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_FROM_NUMBER` | *(unset)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `TWILIO_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark / SendGrid) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `EMAIL_ENABLED` | `false` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `EMAIL_FROM` | `DocForum <noreply@docforum.local>` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `POSTMARK_SERVER_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `POSTMARK_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `SMS_ENABLED` | `false` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `SMS_DAILY_CAP` | `5` | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_ACCOUNT_SID` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_AUTH_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_FROM_NUMBER` | *(unset)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
+| `TWILIO_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
 | `EXPOSE_OPENAPI` | `true` | — |  | Serve /openapi.json and /docs. Defaults to true outside production. |
 
 ## Object storage (src/config/sections/objectStorage.ts)
