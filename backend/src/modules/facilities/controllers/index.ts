@@ -6,6 +6,7 @@ import { expectedVersion, setVersionEtag } from '../../../middleware/optimistic-
 import * as facilitiesService from '../services';
 import {
   addCapabilitySchema,
+  bulkImportQuerySchema,
   createFacilitySchema,
   createPriceVersionSchema,
   eligibleFacilitiesQuerySchema,
@@ -94,6 +95,31 @@ export async function createOwnPrice(req: Request, res: Response) {
   const facilityId = await facilitiesService.getOwnFacilityProfileId(req.user.id);
   const price = await facilitiesService.createPriceVersion(auditActor(req), facilityId, body);
   res.status(201).json(serializePrice(price));
+}
+
+/**
+ * POST /facilities/me/prices/bulk — bulk CSV import (issue #372). Accepts
+ * `text/csv` raw bodies or JSON `{ csv }`, with `?dryRun=true` validating
+ * without writing. Every row is validated with the single-price rules first;
+ * valid rows are inserted all-or-nothing with one audit event.
+ */
+export async function bulkImportOwnPrices(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const query = bulkImportQuerySchema.parse(req.query);
+  const csv = typeof req.body === 'string' ? req.body : (req.body as { csv?: unknown } | undefined)?.csv;
+  if (typeof csv !== 'string') {
+    throw new HttpError('INVALID_REQUEST', 'csv is required.');
+  }
+  const facilityId = await facilitiesService.getOwnFacilityProfileId(req.user.id);
+  const result = await facilitiesService.bulkImportPriceVersions(auditActor(req), facilityId, {
+    csv,
+    dryRun: query.dryRun,
+  });
+  res.status(result.dryRun ? 200 : 201).json({
+    dryRun: result.dryRun,
+    rowCount: result.rowCount,
+    prices: result.prices.map(serializePrice),
+  });
 }
 
 /** GET /facilities/:facilityId/prices — any facility's price list (public). */

@@ -1,6 +1,6 @@
 ---
 file: docs/api/README.md
-after: "Base URL: `http://localhost:4000` locally (`PORT` in `.env`). No OpenAPI spec yet — TBD, tracked informally, not blocking Phase 1."
+after: "Base URL: `http://localhost:4000` locally (`PORT` in `.env`)."
 ---
 ## Errors and error codes (issue #115)
 

@@ -1,0 +1,57 @@
+version: 2
+
+updates:
+  # Issue #541. One entry per npm root so each gets its own grouped PR
+  # instead of one giant cross-package bump. Minor/patch are grouped per
+  # directory to keep the PR count manageable; majors stay ungrouped so a
+  # breaking bump is reviewed on its own.
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /backend/tools/lint
+    schedule:
+      interval: weekly
+    groups:
+      lint-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Pinned to the TypeScript 6 compatibility API on purpose — see
+      # eslint.config.mjs's header comment. A major bump here needs a
+      # matching, deliberate change to that shim, not an automated PR.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: npm
+    directory: /docs/site
+    schedule:
+      interval: weekly
+    groups:
+      docs-site-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /packages/api-client
+    schedule:
+      interval: weekly
+    groups:
+      api-client-minor-patch:
+        update-types: [minor, patch]
+
+  # GitHub Actions are SHA-pinned throughout .github/workflows/ (see
+  # CONTRIBUTING.md / the pinned `uses:` lines). Dependabot's default
+  # behaviour for an already SHA-pinned action is to update the SHA and
+  # keep the version comment in sync, not switch to a floating tag, so
+  # this does not need a `versioning-strategy` override.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]

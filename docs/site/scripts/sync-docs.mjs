@@ -149,6 +149,7 @@ async function main() {
   await copyLocal('PRD.md', 'product/prd.md');
   await copyLocal('ARCHITECTURE.md', 'architecture/overview.md');
   await copyLocal('ARCHITECTURE_ESSENTIALS.md', 'architecture/essentials.md');
+  await copyLocal('docs/module-graph.md', 'architecture/module-graph.md'); // issue #539
   await copyLocal('ROADMAP.md', 'roadmap/core.md');
   await copyLocal('docs/glossary.md', 'glossary.md');
   await syncOpenApiAndApiPages();
@@ -174,6 +175,10 @@ async function main() {
   await copyLocal(
     'docs/runbooks/escrow-event-alerts.md',
     'runbooks/escrow-event-alerts.md',
+  );
+  await copyLocal(
+    'docs/runbooks/outbox-dead-letters.md',
+    'runbooks/outbox-dead-letters.md',
   );
 
   console.log('\ndocforum-web (remote — github.com/DocForum/docforum-web@main):');
