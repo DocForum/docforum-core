@@ -253,7 +253,10 @@ export async function createReferral(userId: string, input: CreateReferralInput)
   return prisma.$transaction(async (tx) => {
     const consultation = await loadConsultationForReferringDoctor(tx, input.sourceConsultationId);
     const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, input, []);
-    return referralsRepo.createReferral(tx, prepared);
+    const referral = await referralsRepo.createReferral(tx, prepared);
+    const patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId);
+    await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
+    return referral;
   }, ROUTED_REFERRAL_TX_OPTIONS);
 }
 
