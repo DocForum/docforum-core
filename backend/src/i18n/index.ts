@@ -41,10 +41,15 @@ export function resolveLocale(preferred?: string | null, acceptLanguage?: string
   return candidates[0]?.locale ?? 'en';
 }
 
-export function formatMessage(locale: Locale, key: string, values: Record<string, unknown> = {}): string {
+export function formatMessage(
+  locale: Locale,
+  key: string,
+  values: Record<string, unknown> = {},
+  options: { ignoreTag?: boolean } = {},
+): string {
   const message = catalogs[locale][key] ?? catalogs.en[key];
   if (!message) return key;
-  return String(new IntlMessageFormat(message, locale).format(values));
+  return String(new IntlMessageFormat(message, locale, undefined, options).format(values));
 }
 
 /** The message for an error response. English is the source language, so an
