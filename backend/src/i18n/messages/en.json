@@ -102,7 +102,7 @@
   "notifications.lab_result_abnormal.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"></head><body><p>A DocForum result needs your attention.</p><p><a href=\"{appBaseUrl}\">Sign in to view details</a></p></body></html>",
   "notifications.payment_refunded.subject": "DocForum: payment update",
   "notifications.payment_refunded.text": "A DocForum payment was refunded. Sign in to view details at {appBaseUrl}",
-  "notifications.payment_refunded.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"></head><body><p>A DocForum payment was refunded.</p><p><a href=\"{appBaseUrl}\">Sign in to view details</a></p></body></html>"
+  "notifications.payment_refunded.html": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"></head><body><p>A DocForum payment was refunded.</p><p><a href=\"{appBaseUrl}\">Sign in to view details</a></p></body></html>",
   "notifications.emailChange.confirm.subject": "Confirm your new DocForum email address",
   "notifications.emailChange.confirm.body": "Please confirm your email address change by visiting {link}",
   "notifications.emailChange.alert.subject": "Security Alert: Email address change requested",
