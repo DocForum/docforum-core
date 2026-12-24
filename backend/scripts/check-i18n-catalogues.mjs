@@ -46,7 +46,7 @@ export function readErrorCodes(source) {
 }
 
 /** ICU argument names a message uses, sorted. Throws on invalid ICU syntax. */
-export function messageArguments(message, locale) {
+export function messageArguments(message, locale, { ignoreTag = false } = {}) {
   const names = new Set();
   const walk = (nodes) => {
     for (const node of nodes) {
@@ -60,7 +60,7 @@ export function messageArguments(message, locale) {
       }
     }
   };
-  walk(new IntlMessageFormat(message, locale).getAst());
+  walk(new IntlMessageFormat(message, locale, undefined, { ignoreTag }).getAst());
   return [...names].sort();
 }
 
@@ -124,7 +124,7 @@ export function checkCatalogues({ messagesDir, errorCatalogueFile }) {
 
       let args;
       try {
-        args = messageArguments(message, locale);
+        args = messageArguments(message, locale, { ignoreTag: key.endsWith('.html') });
       } catch (err) {
         problems.push(`${locale}: ${key}: invalid ICU message syntax (${describeSyntaxError(err)})`);
         if (locale === SOURCE_LOCALE) sourceArguments[key] = null;
