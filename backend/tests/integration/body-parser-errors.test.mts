@@ -127,6 +127,21 @@ describe('body-parser errors (issue #333)', () => {
     expectWarnOnlyWithoutBody();
   });
 
+  // Issue #551: whatever branch of the error handler answers, the error
+  // body's `requestId` is the same id as the `X-Request-Id` response header
+  // — a support agent can search the logs with either.
+  it('error body requestId matches the X-Request-Id response header', async () => {
+    const res = await request(app)
+      .post('/auth/login')
+      .set('Content-Type', 'application/json')
+      .set('X-Request-Id', 'client-supplied-id-001')
+      .send('{not valid json');
+
+    expect(res.status).toBe(400);
+    expect(res.headers['x-request-id']).toBe('client-supplied-id-001');
+    expect(res.body.requestId).toBe('client-supplied-id-001');
+  });
+
   // Issue #467: the response names the language it answered in and varies on
   // the header that chose it, without dropping the Origin CORS set.
   it('sets Content-Language and appends Accept-Language to Vary', async () => {
