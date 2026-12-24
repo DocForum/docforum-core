@@ -3870,6 +3870,51 @@
           }
         }
       }
+    },
+    "/admin/outbox/dead-letters/{id}/requeue": {
+      "post": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Requeue a dead-lettered outbox event",
+        "operationId": "events_post_admin_outbox_dead_letters_id_requeue",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requeued outbox event"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin role required"
+          },
+          "404": {
+            "description": "Outbox event not found"
+          },
+          "409": {
+            "description": "Event is not dead-lettered"
+          }
+        }
+      }
     }
   },
   "components": {
