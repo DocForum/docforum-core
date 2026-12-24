@@ -6,8 +6,9 @@ Per ARCHITECTURE_ESSENTIALS.md: keep this simple (cron/interval) until a
 real job exists — do not introduce a queue (e.g. BullMQ/Redis) preemptively.
 See ARCHITECTURE.md §6.3.2 for the overengineering flag on this exact point.
 
-Jobs are started from `src/server.ts` only, never from `app.ts`, so test
-suites that build the app don't start timers. Each job is a thin scheduler
+Jobs are started from `src/jobs/background-jobs.ts` (called once from
+`src/server.ts`), never from `app.ts`, so test suites that build the app
+don't start timers. Each job is a thin scheduler
 around a module's service function; the state transitions themselves are
 conditional UPDATEs in that module, so running more than one process is
 safe. "Once at startup" below means the scheduler also runs its sweep
@@ -48,11 +49,6 @@ These have no `src/jobs/` scheduler file and no interval timer in
   `retention-prunes.ts`. Hourly is far more often than a 365-day access-log
   window needs, but a second timer for one cheap DELETE each was not worth
   the complexity.
-- As written today, `src/server.ts` invokes several `start*` functions twice
-  (once at module load, once again before the lab-order timer), so those
-  jobs get two timers per process. Every transition they make is conditional,
-  so this is redundant work rather than incorrect behaviour; it is recorded
-  here as it is, not as a proposed fix.
 - Job logs carry error *types* only, never messages — a driver error can echo
   the patient data it was handling.
 - Outbox handlers must be idempotent: a process can crash after a side effect

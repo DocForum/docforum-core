@@ -168,7 +168,7 @@ describe('referral routing (specialty only)', () => {
         snapshotNotes: 'Unknown specialty.',
       });
       expect(res.status).toBe(422);
-      expect(res.body).toEqual({ message: 'The target specialty does not exist.', code: 'SPECIALTY_NOT_FOUND' });
+      expect(res.body).toEqual({ message: 'The target specialty does not exist.', code: 'SPECIALTY_NOT_FOUND', requestId: expect.any(String) });
     }
     expect(await prisma.referral.count({ where: { sourceConsultationId: consultationId } })).toBe(0);
   });

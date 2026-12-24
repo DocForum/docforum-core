@@ -3,6 +3,7 @@
 // delivers at least once, including after a crash between the side effect and
 // the "processed" write (see ./README.md).
 import * as notificationsService from '../modules/notifications/services';
+import * as ordersService from '../modules/orders/services';
 import * as paymentsService from '../modules/payments/services';
 import { registerHandler } from './index';
 
@@ -59,6 +60,39 @@ export function registerDomainEventHandlers(): () => void {
 				orderId: string;
 			};
 			await paymentsService.refundEscrowForUnfulfilledOrder(payload);
+		}),
+
+		// Issue #445: notify the patient (always) and the ordering doctor
+		// (normal results: results_available; abnormal/critical: the existing
+		// lab_result_abnormal alert, never a second notification).
+		registerHandler('lab.result.attached', async (event) => {
+			const payload = event.payload as { labResultId: string; labOrderId: string };
+			const target = await ordersService.getLabResultNotificationTargets(payload.labResultId);
+			if (!target) return;
+			if (target.patientUserId) {
+				await notificationsService.notify(
+					target.patientUserId,
+					'results_available',
+					{ labOrderId: target.labOrderId },
+					{ sourceEventId: `${event.id}:patient` },
+				);
+			}
+			if (!target.doctorUserId) return;
+			if (target.abnormality === 'normal') {
+				await notificationsService.notify(
+					target.doctorUserId,
+					'results_available',
+					{ labOrderId: target.labOrderId },
+					{ sourceEventId: `${event.id}:doctor` },
+				);
+			} else {
+				await notificationsService.notify(
+					target.doctorUserId,
+					'lab_result_abnormal',
+					{ labResultId: target.labResultId, labOrderId: target.labOrderId, severity: target.abnormality },
+					{ sourceEventId: `${event.id}:doctor` },
+				);
+			}
 		}),
 	];
 

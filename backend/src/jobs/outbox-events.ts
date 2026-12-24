@@ -108,7 +108,7 @@ export async function dispatchOutboxOnce(batchSize = BATCH_SIZE) {
 	return { claimed: events.length, processed, failed };
 }
 
-export function startOutboxEventJobs(): void {
+export function startOutboxEventJobs(): () => void {
 	registerDomainEventHandlers();
 	const timer = setInterval(() => {
 		void dispatchOutboxOnce().catch(() => {
@@ -117,4 +117,5 @@ export function startOutboxEventJobs(): void {
 		});
 	}, WORKER_INTERVAL_MS);
 	timer.unref();
+	return () => clearInterval(timer);
 }

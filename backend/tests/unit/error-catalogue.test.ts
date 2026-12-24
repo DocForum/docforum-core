@@ -11,7 +11,7 @@ import { errorHandler } from '../../src/middleware/error-handler';
 function run(err: unknown) {
   const log = { warn: vi.fn(), error: vi.fn() };
   const req = { headers: {}, log } as unknown as Request;
-  const res = { status: vi.fn(), json: vi.fn(), headersSent: false };
+  const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn(), headersSent: false };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
   return { status: res.status.mock.calls[0]?.[0], body: res.json.mock.calls[0]?.[0], log };
@@ -55,13 +55,14 @@ describe('coded error envelope', () => {
   it('always includes the code and omits details when there are none', () => {
     const { status, body } = run(new HttpError('EMAIL_NOT_VERIFIED'));
     expect(status).toBe(403);
-    expect(body).toEqual({ code: 'EMAIL_NOT_VERIFIED', message: ERROR_CATALOGUE.EMAIL_NOT_VERIFIED.message });
-    expect(Object.keys(body)).toHaveLength(2);
+    // Issue #551: every error body also carries `requestId`.
+    expect(body).toEqual({ code: 'EMAIL_NOT_VERIFIED', message: ERROR_CATALOGUE.EMAIL_NOT_VERIFIED.message, requestId: null });
+    expect(Object.keys(body)).toHaveLength(3);
   });
 
   it('includes details when the thrower supplied them', () => {
     const { body } = run(new HttpError('CONFLICT', 'Conflicting state.', { version: 4 }));
-    expect(body).toEqual({ code: 'CONFLICT', message: 'Conflicting state.', details: { version: 4 } });
+    expect(body).toEqual({ code: 'CONFLICT', message: 'Conflicting state.', details: { version: 4 }, requestId: null });
   });
 
   it('maps a Zod failure to one VALIDATION_FAILED code with field details', () => {
@@ -106,7 +107,7 @@ describe('coded error envelope', () => {
   it('answers INTERNAL for an unknown error without leaking its message or stack', () => {
     const { status, body } = run(new Error('database password is hunter2'));
     expect(status).toBe(500);
-    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.' });
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.', requestId: null });
     expect(JSON.stringify(body)).not.toContain('hunter2');
   });
 
@@ -114,6 +115,6 @@ describe('coded error envelope', () => {
     const err = Object.assign(new Error('bad json'), { type: 'entity.parse.failed', status: 400 });
     const { status, body } = run(err);
     expect(status).toBe(400);
-    expect(body).toEqual({ code: 'INVALID_JSON', message: 'The request body is not valid JSON.' });
+    expect(body).toEqual({ code: 'INVALID_JSON', message: 'The request body is not valid JSON.', requestId: null });
   });
 });

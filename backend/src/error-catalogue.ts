@@ -38,7 +38,8 @@ export type ErrorModule =
   | 'audit'
   | 'flags'
   | 'metrics'
-  | 'lab-tests';
+  | 'lab-tests'
+  | 'events';
 
 export interface ErrorDefinition {
   /** HTTP status this code always answers with. */
@@ -2561,6 +2562,24 @@ export const ERROR_CATALOGUE = {
     meaning: 'An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue.',
     guidance: 'Pick different variant fields, or update the existing row instead.',
   },
+
+  // ---------------------------------------------------------------------------
+  // Events / outbox administration
+  // ---------------------------------------------------------------------------
+  OUTBOX_EVENT_NOT_FOUND: {
+    status: 404,
+    module: 'events',
+    message: 'Outbox event not found.',
+    meaning: 'No outbox event matches the identifier.',
+    guidance: 'Check the event id against GET /admin/outbox/dead-letters.',
+  },
+  OUTBOX_EVENT_NOT_DEAD: {
+    status: 409,
+    module: 'events',
+    message: 'Only a dead-lettered outbox event can be requeued.',
+    meaning: 'The event is not in the dead state (it was already requeued or is still pending).',
+    guidance: 'Re-read the dead-letter list; no action is needed for a row that is no longer dead.',
+  },
 } as const satisfies Record<string, ErrorDefinition>;
 
 export type ErrorCode = keyof typeof ERROR_CATALOGUE;
@@ -2594,4 +2613,5 @@ export const ERROR_GROUPS: readonly ErrorModule[] = [
   'flags',
   'metrics',
   'lab-tests',
+  'events',
 ];

@@ -1,0 +1,3 @@
+Phase 6: notify patient and ordering doctor when a lab result is attached
+([issue #445](https://github.com/DocForum/docforum-core/issues/445)).
+Attaching a result publishes `lab.result.attached` (ids only) in the attach transaction; the outbox handler sends `results_available` to the patient for every result and to the ordering doctor for `normal` results, and keeps the existing `lab_result_abnormal` alert (once, never a second notification) for `abnormal`/`critical` results. Removed the fire-and-forget abnormal notification call. Integration tests in `lab-result-attachment.test.mts` cover normal, abnormal and critical recipients; the escalation test dispatches the outbox event. No schema change.
