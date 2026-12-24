@@ -86,11 +86,38 @@ describe('errorHandler Prisma mapping', () => {
     expect(JSON.stringify(body)).not.toContain('secret internal detail');
   });
 
-  it('still answers 500 for an unknown Prisma request error', () => {
-    const err = new Prisma.PrismaClientUnknownRequestError('violates RESTRICT setting of foreign key constraint "x"', { clientVersion: 'test' });
-    const { status, body } = run(err);
+  it.each([
+    [
+      'SQLSTATE 23001',
+      'PostgresError { code: "23001", message: "update or delete on table \\"User\\" violates RESTRICT setting of foreign key constraint \\"PatientProfile_userId_fkey\\"" }',
+    ],
+    [
+      'RESTRICT wording without code',
+      'Invalid `prisma.user.delete()` invocation: violates RESTRICT setting of foreign key constraint "PatientProfile_userId_fkey"',
+    ],
+  ])('maps unknown Prisma request error carrying %s to 422 INVALID_REFERENCE without leaking internals', (_label, message) => {
+    const err = new Prisma.PrismaClientUnknownRequestError(message, { clientVersion: 'test' });
+    const { status, body, log } = run(err);
+    expect(status).toBe(422);
+    expect(body).toEqual({
+      code: PRISMA_CLIENT_ERRORS.P2003.code,
+      message: PRISMA_CLIENT_ERRORS.P2003.message,
+      requestId: REQUEST_ID,
+    });
+    expect(Object.keys(body).sort()).toEqual(['code', 'message', 'requestId']);
+    expect(JSON.stringify(body)).not.toMatch(LEAKS);
+    expect(log.warn).toHaveBeenCalledWith({ err }, PRISMA_CLIENT_ERRORS.P2003.log);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('still answers 500 for other unknown Prisma request errors', () => {
+    const err = new Prisma.PrismaClientUnknownRequestError(
+      'PostgresError { code: "40P01", message: "deadlock detected on relation \\"Referral\\"" }',
+      { clientVersion: 'test' },
+    );
+    const { status, body, log } = run(err);
     expect(status).toBe(500);
-    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.' });
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.', requestId: REQUEST_ID });
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
     expect(log.error).toHaveBeenCalledWith({ err }, 'Unhandled error');
     expect(log.warn).not.toHaveBeenCalled();
