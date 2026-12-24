@@ -17,6 +17,6 @@ export function templateFor(type: NotificationType, preferredLocale?: string | n
   return {
     subject: formatMessage(locale, `${key}.subject`),
     text: formatMessage(locale, `${key}.text`, values),
-    html: formatMessage(locale, `${key}.html`, values),
+    html: formatMessage(locale, `${key}.html`, values, { ignoreTag: true }),
   };
 }
