@@ -36,8 +36,14 @@ export function createApp() {
   // Provider adapters receive recipients through auth's exported service;
   // they never cross the module boundary into the User repository.
   if (!notificationAdaptersRegistered) {
-    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => (await authService.getNotificationRecipient(id))?.email ?? null));
-    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => (await authService.getNotificationRecipient(id))?.phone ?? null));
+    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient ? { email: recipient.email, locale: recipient.locale } : null;
+    }));
+    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient?.phone ? { phone: recipient.phone, locale: recipient.locale } : null;
+    }));
     notificationAdaptersRegistered = true;
   }
 
