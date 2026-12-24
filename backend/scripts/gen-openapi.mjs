@@ -2,6 +2,7 @@
 import { writeFileSync, readFileSync, readdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { assertPathTemplates, toPathTemplate } from './openapi-paths.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '../..');
@@ -36,7 +37,7 @@ openapi.paths = {
   ...openapi.paths,
   '/notifications': { get: { tags: ['Notifications'], summary: 'List the authenticated user notifications', security: [{ bearerAuth: [] }], responses: { 200: { description: 'Notification page' }, 401: { $ref: '#/components/responses/Unauthorized' } } } },
   '/notifications/unread-count': { get: { tags: ['Notifications'], summary: 'Get unread notification count', security: [{ bearerAuth: [] }], responses: { 200: { description: 'Unread count' } } } },
-  '/notifications/{id}/read': { post: { tags: ['Notifications'], summary: 'Mark a notification read', security: [{ bearerAuth: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }], responses: { 200: { description: 'Updated notification' } } } },
+  '/notifications/{id}/read': { post: { tags: ['Notifications'], summary: 'Mark a notification read', operationId: 'notifications_post_notifications_id_read', security: [{ bearerAuth: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }], responses: { 200: { description: 'Updated notification' }, 400: { description: 'Validation error' }, 401: { $ref: '#/components/responses/Unauthorized' } } } },
   '/notifications/webhooks/postmark': { post: { tags: ['Notifications'], summary: 'Receive signed Postmark delivery events', security: [], responses: { 204: { description: 'Accepted' }, 401: { description: 'Invalid signature' } } } },
   '/notifications/webhooks/twilio': { post: { tags: ['Notifications'], summary: 'Receive signed Twilio delivery and opt-out events', security: [], responses: { 204: { description: 'Accepted' }, 401: { description: 'Invalid signature' } } } },
   '/calendar/{token}.ics': {
@@ -99,20 +100,23 @@ openapi.paths = {
 // backend. Preserve hand-authored Zod-derived detail above while discovering
 // newly mounted routes so an endpoint cannot silently be absent from the
 // committed contract.
+//
+// A module can mount several routers at different prefixes (doctors mounts
+// four), so each router's prefix comes from its own `app.use`. Using the
+// module's first mount for every router published routes under the wrong
+// path — e.g. `/doctors/specialties` for the admin router mounted at `/admin`.
 const moduleRoot = join(root, 'backend/src/modules');
-const mountPrefixes = new Map();
-const routePrefixOverrides = new Map();
+const routerPrefixes = new Map();
+const modulePrefixes = new Map();
 for (const module of readdirSync(moduleRoot, { withFileTypes: true })) {
   if (!module.isDirectory()) continue;
   let mount;
   try { mount = readFileSync(join(moduleRoot, module.name, 'mount.ts'), 'utf8'); } catch { continue; }
-  const prefix = mount.match(/app\.use\(['"]([^'"]+)['"]/u)?.[1];
-  if (prefix) mountPrefixes.set(module.name, prefix);
-  if (module.name === 'appointments') {
-    // The calendar feed is a root-level sibling router in this module.
-    const calendarPrefix = mount.match(/app\.use\(['"]([^'"]+)['"]\s*,\s*calendarRouter/u)?.[1];
-    if (calendarPrefix) routePrefixOverrides.set(module.name, new Map([['calendarRouter', calendarPrefix]]));
+  for (const match of mount.matchAll(/app\.use\(\s*['"]([^'"]+)['"]\s*,\s*([A-Za-z0-9_]+)/gu)) {
+    routerPrefixes.set(`${module.name}:${match[2]}`, match[1]);
   }
+  const firstPrefix = mount.match(/app\.use\(\s*['"]([^'"]+)['"]/u)?.[1];
+  if (firstPrefix) modulePrefixes.set(module.name, firstPrefix);
 }
 for (const module of readdirSync(moduleRoot, { withFileTypes: true })) {
   if (!module.isDirectory()) continue;
@@ -121,14 +125,13 @@ for (const module of readdirSync(moduleRoot, { withFileTypes: true })) {
   try { files = readdirSync(routesDir).filter((file) => file.endsWith('.ts')); } catch { continue; }
   for (const file of files) {
     const source = readFileSync(join(routesDir, file), 'utf8');
-    const prefix = mountPrefixes.get(module.name) ?? '';
+    const modulePrefix = modulePrefixes.get(module.name) ?? '';
     for (const match of source.matchAll(/([A-Za-z0-9_]+)\.(get|post|put|patch|delete)\(['"]([^'"]+)['"]/gu)) {
       const router = match[1];
       const method = match[2];
       const route = match[3];
-      const routerPrefix = routePrefixOverrides.get(module.name)?.get(router) ?? prefix;
-      const normalizedRoute = router === 'calendarRouter' ? route.replace(':token', '{token}') : route;
-      const path = `${routerPrefix}${normalizedRoute === '/' ? '' : normalizedRoute}`.replaceAll('//', '/');
+      const routerPrefix = routerPrefixes.get(`${module.name}:${router}`) ?? modulePrefix;
+      const path = toPathTemplate(`${routerPrefix}${route === '/' ? '' : route}`.replaceAll('//', '/'));
       openapi.paths[path] ??= {};
       openapi.paths[path][method] ??= {
         tags: [module.name],
@@ -140,6 +143,9 @@ for (const module of readdirSync(moduleRoot, { withFileTypes: true })) {
     }
   }
 }
+
+// Every path key is an OpenAPI template, never an Express route string.
+assertPathTemplates(openapi.paths);
 
 // Write spec
 writeFileSync(join(root, 'backend/openapi.json'), JSON.stringify(openapi, null, 2));

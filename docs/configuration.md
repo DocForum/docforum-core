@@ -192,7 +192,6 @@ evaluated here.
 | `TWILIO_AUTH_TOKEN` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
 | `TWILIO_FROM_NUMBER` | *(unset)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
 | `TWILIO_WEBHOOK_SECRET` | *(unset — secret)* | — |  | Notifications: email (Postmark) and SMS (Twilio). Both channels are off by default; set the commented provider credentials to enable them. |
-| `EXPOSE_OPENAPI` | `true` | — |  | Serve /openapi.json and /docs. Defaults to true outside production. |
 
 ## Object storage (src/config/sections/objectStorage.ts)
 
@@ -203,6 +202,12 @@ evaluated here.
 | `OBJECT_STORAGE_REGION` | `us-east-1` | — |  | Lab result file storage (Phase 5, issue #16 — docs/adr/0018). A PRIVATE S3 bucket ("block all public access" on). With no bucket set the server still starts and the lab result endpoints answer 503. Credentials come from the AWS SDK default chain — AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY here, or an instance role. OBJECT_STORAGE_ENDPOINT + FORCE_PATH_STYLE=true are only for S3-compatible stores (e.g. local MinIO). OBJECT_STORAGE_DRIVER=memory is for tests and refused in production. |
 | `OBJECT_STORAGE_ENDPOINT` | *(empty)* | — |  | Lab result file storage (Phase 5, issue #16 — docs/adr/0018). A PRIVATE S3 bucket ("block all public access" on). With no bucket set the server still starts and the lab result endpoints answer 503. Credentials come from the AWS SDK default chain — AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY here, or an instance role. OBJECT_STORAGE_ENDPOINT + FORCE_PATH_STYLE=true are only for S3-compatible stores (e.g. local MinIO). OBJECT_STORAGE_DRIVER=memory is for tests and refused in production. |
 | `OBJECT_STORAGE_FORCE_PATH_STYLE` | `false` | — |  | Lab result file storage (Phase 5, issue #16 — docs/adr/0018). A PRIVATE S3 bucket ("block all public access" on). With no bucket set the server still starts and the lab result endpoints answer 503. Credentials come from the AWS SDK default chain — AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY here, or an instance role. OBJECT_STORAGE_ENDPOINT + FORCE_PATH_STYLE=true are only for S3-compatible stores (e.g. local MinIO). OBJECT_STORAGE_DRIVER=memory is for tests and refused in production. |
+
+## OpenAPI exposure (src/config/sections/openapi.ts)
+
+| Variable | Default | Unit | Required in production | Description |
+|---|---|---|---|---|
+| `EXPOSE_OPENAPI` | `true` | — |  | Serve /openapi.json and /docs. Defaults to true outside production. |
 
 ## Orders (src/config/sections/orders.ts)
 
@@ -393,3 +398,4 @@ Documented in `.env.example` but not yet assigned to a section above:
 | `NOTIFICATION_PRUNE_INTERVAL_SECONDS` | `3600` | seconds |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN` | `20` | — |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
 | `NOTIFICATION_RETENTION_DAYS` | `180` | days |  | Read-notification retention (Phase 6, issue #449). Notifications read more than NOTIFICATION_RETENTION_DAYS ago are deleted with their delivery rows; unread ones are kept however old they are. Deletes run in bounded batches of NOTIFICATION_PRUNE_BATCH_SIZE, up to NOTIFICATION_PRUNE_MAX_BATCHES_PER_RUN batches per tick. |
+| `REFERRAL_NO_SHOW_EXPIRY_THRESHOLD` | `2` | — |  | Number of referral-origin no-shows before the referral expires (issue #501). Must be a positive integer; 1 expires on the first no-show. |

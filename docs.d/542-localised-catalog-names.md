@@ -1,5 +1,5 @@
 ---
 file: ARCHITECTURE.md
-after: "model Specialty {"
+after: "  id, name, slug"
 ---
-  translations Json?
+  translations (nullable JSON map: locale -> display name — issue #542)
