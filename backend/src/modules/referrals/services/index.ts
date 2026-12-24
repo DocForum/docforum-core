@@ -254,7 +254,7 @@ export async function createReferral(userId: string, input: CreateReferralInput)
     const consultation = await loadConsultationForReferringDoctor(tx, input.sourceConsultationId);
     const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, input, []);
     const referral = await referralsRepo.createReferral(tx, prepared);
-    const patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId);
+    const patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId, tx);
     await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
     return referral;
   }, ROUTED_REFERRAL_TX_OPTIONS);
@@ -297,7 +297,7 @@ export async function createReferralBatch(
       ]);
       const referral = await referralsRepo.createReferral(tx, prepared);
       if (patientUserId === undefined) {
-        patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId);
+        patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId, tx);
       }
       await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
       created.push(referral);

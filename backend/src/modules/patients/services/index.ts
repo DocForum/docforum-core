@@ -1,6 +1,6 @@
 import { prisma, runWithRlsContext } from '../../../db/prisma-client';
 import { isForeignKeyRefusal } from '../../../db/prisma-errors';
-import type { PatientProfile } from '@prisma/client';
+import type { PatientProfile, Prisma } from '@prisma/client';
 import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
 import { versionConflict } from '../../../middleware/optimistic-concurrency';
@@ -400,8 +400,11 @@ export async function getPatientProfileById(id: string) {
 }
 
 /** Non-throwing userId lookup by patientProfileId — for cross-module calls. */
-export function getPatientUserIdByProfileId(patientProfileId: string): Promise<string | null> {
-  return patientsRepo.findPatientProfileOwner(patientProfileId).then((row) => row?.userId ?? null);
+export function getPatientUserIdByProfileId(
+  patientProfileId: string,
+  db: typeof prisma | Prisma.TransactionClient = prisma,
+): Promise<string | null> {
+  return patientsRepo.findPatientProfileOwner(patientProfileId, db).then((row) => row?.userId ?? null);
 }
 
 /** Non-throwing patient profile lookup by userId — for cross-module calls. */
