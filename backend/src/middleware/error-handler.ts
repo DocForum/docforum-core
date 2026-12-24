@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
 import { HttpError } from '../http-error';
 import { ERROR_CATALOGUE, isErrorCode, type ErrorCode } from '../error-catalogue';
+import { isRestrictForeignKeyError } from '../db/prisma-errors';
 import type { Logger } from 'pino';
 import { logger as rootLogger } from '../logger';
 import { errorMessageLocale, localizedErrorMessage, resolveLocale, type Locale } from '../i18n';
@@ -158,10 +159,16 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
-  // Prisma request errors that are the client's fault (issue #334). Errors
-  // thrown inside `$transaction` reach here as the same class, so they map
-  // the same way.
-  const prismaMapping = err instanceof Prisma.PrismaClientKnownRequestError ? PRISMA_CLIENT_ERRORS[err.code] : undefined;
+  // Prisma request errors that are the client's fault (issues #334, #503).
+  // Errors thrown inside `$transaction` reach here as the same class, so they
+  // map the same way. Postgres `ON DELETE RESTRICT` (SQLSTATE 23001) surfaces
+  // as an unknown request error rather than P2003 and maps to INVALID_REFERENCE.
+  const prismaMapping =
+    err instanceof Prisma.PrismaClientKnownRequestError
+      ? PRISMA_CLIENT_ERRORS[err.code]
+      : isRestrictForeignKeyError(err)
+        ? PRISMA_CLIENT_ERRORS.P2003
+        : undefined;
   if (prismaMapping) {
     requestLogger.warn({ err }, prismaMapping.log);
     const status = ERROR_CATALOGUE[prismaMapping.code].status;
