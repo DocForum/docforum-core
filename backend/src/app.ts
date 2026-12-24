@@ -111,7 +111,7 @@ export function createApp() {
   });
   // Keep the original liveness path for existing monitors and clients.
   app.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
-  if (config.notifications.openapi.expose) {
+  if (config.openapi.expose) {
     // Load the static contract once at startup. Keeping filesystem access out
     // of the request handler avoids turning this public route into an
     // unbounded per-request file read.
