@@ -17,4 +17,11 @@ Regeneration also surfaced four route stubs the old prefix rule had collapsed
 onto a wrong path (`PATCH /specialties/{id}`, `POST /specialties/{id}/retire`,
 `GET /symptoms`, `GET /follow-ups/mine`), and `POST /doctors` — which was
 really `POST /specialties` — moved with them. Those new entries are generator
-stubs, not hand-written docs. No schema, module or endpoint behaviour changed.
+stubs, not hand-written docs. Express keys whose router is mounted elsewhere
+were reconciled with the mount, not just re-spelled: `/me/feature-flags/{key}`
+became `/admin/feature-flags/{key}` (the `me` router only serves `/me/flags`),
+while `/patients/me/dependents/{patientProfileId}` keeps its path with a proper
+template. `packages/api-client/src/types.ts` is regenerated from the contract
+(#595), and the 25 routes this now documents are removed from the shrink-only
+`backend/tests/unit/openapi-route-baseline.json` (#460) so the gap cannot
+reopen. No schema, module or endpoint behaviour changed.
