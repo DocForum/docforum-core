@@ -26,6 +26,7 @@ describe('transactional outbox', () => {
   let patientUserId: string;
   let doctorProfileId: string;
   let adminToken: string;
+  let adminUserId: string;
   let patientToken: string;
   let slotSequence = 0;
 
@@ -77,6 +78,7 @@ describe('transactional outbox', () => {
     const admin = await prisma.user.create({
       data: { email: `outbox-admin-${runId}@example.com`, passwordHash: 'unused', role: 'admin' },
     });
+    adminUserId = admin.id;
     adminToken = jwt.sign({ sub: admin.id, role: 'admin' }, 'test-access-secret', { expiresIn: '15m' });
     patientToken = jwt.sign({ sub: patientUserId, role: 'patient' }, 'test-access-secret', { expiresIn: '15m' });
   }, 180_000);
@@ -195,5 +197,80 @@ describe('transactional outbox', () => {
     expect(visible.body.items).toContainEqual(expect.objectContaining({ id: event.id, lastError: 'HANDLER_FAILED' }));
     expect(JSON.stringify(visible.body)).not.toContain('patientUserId');
     expect(JSON.stringify(visible.body)).not.toContain('sensitive provider details');
+  });
+
+  it('requeues a dead-lettered event as admin, audits it, and the dispatcher picks it up', async () => {
+    const id = '00000000-0000-4000-8000-000000000105';
+    const event = await publishBookingEvent(id);
+    await prisma.outboxEvent.update({
+      where: { id: event.id },
+      data: { status: 'dead', attempts: 5, deadLetteredAt: new Date(), lastError: 'HANDLER_FAILED' },
+    });
+
+    const res = await request(app)
+      .post(`/admin/outbox/dead-letters/${event.id}/requeue`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: event.id, status: 'pending', attempts: 0 });
+    // The event payload is never returned.
+    expect(JSON.stringify(res.body)).not.toContain('patientUserId');
+    expect(JSON.stringify(res.body)).not.toContain(id);
+
+    const row = await prisma.outboxEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect(row).toMatchObject({ status: 'pending', attempts: 0, deadLetteredAt: null, lockedAt: null, lastError: null });
+    expect(row.availableAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(
+      await prisma.auditEvent.findFirst({
+        where: { entityType: 'OutboxEvent', entityId: event.id, action: 'outbox_event.requeued' },
+      }),
+    ).toMatchObject({ actorUserId: adminUserId, fromState: 'dead', toState: 'pending' });
+
+    // The dispatcher now claims and processes the requeued row.
+    const unregister = events.registerHandler('appointment.booked', async () => {});
+    try {
+      const jobs = await import('../../src/jobs/outbox-events.js');
+      const result = await jobs.dispatchOutboxOnce();
+      expect(result.claimed).toBeGreaterThanOrEqual(1);
+      expect((await prisma.outboxEvent.findUniqueOrThrow({ where: { id: event.id } })).status).toBe('processed');
+    } finally {
+      unregister();
+    }
+  });
+
+  it('answers 404 for an unknown event and 409 for an event that is not dead', async () => {
+    const notFound = await request(app)
+      .post('/admin/outbox/dead-letters/00000000-0000-4000-8000-0000000000ff/requeue')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(notFound.status).toBe(404);
+    expect(notFound.body.code).toBe('OUTBOX_EVENT_NOT_FOUND');
+
+    const pending = await publishBookingEvent('00000000-0000-4000-8000-000000000106');
+    const conflict = await request(app)
+      .post(`/admin/outbox/dead-letters/${pending.id}/requeue`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe('OUTBOX_EVENT_NOT_DEAD');
+    expect(await prisma.auditEvent.count({ where: { entityType: 'OutboxEvent', entityId: pending.id, action: 'outbox_event.requeued' } })).toBe(0);
+  });
+
+  it('two admins requeueing at once produce one transition and one audit event', async () => {
+    const event = await publishBookingEvent('00000000-0000-4000-8000-000000000107');
+    await prisma.outboxEvent.update({
+      where: { id: event.id },
+      data: { status: 'dead', attempts: 5, deadLetteredAt: new Date(), lastError: 'HANDLER_FAILED' },
+    });
+    const [first, second] = await Promise.all([
+      request(app)
+        .post(`/admin/outbox/dead-letters/${event.id}/requeue`)
+        .set('Authorization', `Bearer ${adminToken}`),
+      request(app)
+        .post(`/admin/outbox/dead-letters/${event.id}/requeue`)
+        .set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    expect(
+      await prisma.auditEvent.count({ where: { entityType: 'OutboxEvent', entityId: event.id, action: 'outbox_event.requeued' } }),
+    ).toBe(1);
+    expect((await prisma.outboxEvent.findUniqueOrThrow({ where: { id: event.id } })).status).toBe('pending');
   });
 });

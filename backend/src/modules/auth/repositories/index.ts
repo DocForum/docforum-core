@@ -15,6 +15,13 @@ export function findUserById(id: string, db: typeof prisma | Prisma.TransactionC
 
 // --- Refresh sessions (Phase 8 #38, #278) --------------------------------
 
+// A burst of concurrent logins for one account queues on the per-user
+// advisory lock, and the default 5s interactive-transaction timeout (plus
+// Prisma's 2s pool-wait limit) is too short for the queue to drain under
+// load — the limit is the same reason issue #365 raised it for routed
+// referrals.
+const SESSION_CAP_TX_OPTIONS = { timeout: 20_000, maxWait: 10_000 };
+
 /**
  * Creates a session and enforces the per-user active-session cap atomically
  * (Phase 8, issue #278).
@@ -62,7 +69,7 @@ export function createRefreshSession(input: {
     }
 
     return session;
-  });
+  }, SESSION_CAP_TX_OPTIONS);
 }
 
 export function findRefreshSessionById(id: string) {
