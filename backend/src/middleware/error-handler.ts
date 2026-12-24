@@ -6,7 +6,7 @@ import { ERROR_CATALOGUE, isErrorCode, type ErrorCode } from '../error-catalogue
 import { isRestrictForeignKeyError } from '../db/prisma-errors';
 import type { Logger } from 'pino';
 import { logger as rootLogger } from '../logger';
-import { localizedErrorMessage, resolveLocale } from '../i18n';
+import { errorMessageLocale, localizedErrorMessage, resolveLocale, type Locale } from '../i18n';
 
 /** Prisma known-request codes mapped to a coded client error (issue #334).
  * The messages are fixed strings: Prisma's own `message`/`meta` name tables,
@@ -62,9 +62,34 @@ export function bodyParserErrorMapping(err: unknown) {
 //
 // Every response carries a code (issue #115). `message` is the human-readable
 // text kept for backwards compatibility; clients must branch on `code`.
+//
+// Issue #467: the body's language is not the requested one when the code has
+// no translation (the English fallback), so each response names the language
+// it actually used and varies on the header that chose it. `res.vary` appends,
+// keeping the `Origin` CORS already set (and `Accept-Encoding` from compression).
+function sendLocalizedError(
+  res: Response,
+  locale: Locale,
+  code: ErrorCode,
+  status: number,
+  body: Record<string, unknown>,
+): void {
+  res.setHeader('Content-Language', errorMessageLocale(locale, code));
+  res.vary('Accept-Language');
+  res.status(status).json(body);
+}
+
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   const requestLogger: Logger =
     (req as Request & { log?: Logger }).log ?? rootLogger;
+  const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
+  // Issue #551: every error body carries the same id as the `X-Request-Id`
+  // response header, so a patient's "it said internal server error"
+  // screenshot is enough to find the request in the logs. `req.requestId`
+  // is always set by this point (the requestId middleware runs first in
+  // app.ts) and is already validated/minted there — never anything echoed
+  // straight from an inbound header without going through that check.
+  const requestId = req.requestId ?? null;
 
   // The response already went out (e.g. the request deadline answered 503
   // while the handler was still running, issue #335): log it, write nothing.
@@ -83,9 +108,8 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       { bodyParserError: (err as { type?: string }).type ?? 'unreadable', status },
       'Request body rejected',
     );
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = localizedErrorMessage(locale, bodyError.code, bodyError.message);
-    res.status(status).json({ code: bodyError.code, message });
+    sendLocalizedError(res, locale, bodyError.code, status, { code: bodyError.code, message, requestId });
     return;
   }
 
@@ -95,10 +119,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     } else {
       requestLogger.warn({ err }, 'Request rejected');
     }
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = localizedErrorMessage(locale, err.code, err.message);
-    res.status(err.status).json(
-      err.details ? { code: err.code, message, details: err.details } : { code: err.code, message },
+    sendLocalizedError(
+      res,
+      locale,
+      err.code,
+      err.status,
+      err.details ? { code: err.code, message, details: err.details, requestId } : { code: err.code, message, requestId },
     );
     return;
   }
@@ -108,7 +135,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   // still tell a short password from a malformed date.
   if (err instanceof ZodError) {
     requestLogger.warn({ err }, 'Request validation failed');
-    const locale = resolveLocale(req.user?.locale, req.headers['accept-language']);
     const message = err.issues.map((issue) => issue.message).join('; ');
     const customCodeOf = (issue: unknown) => (issue as { params?: { code?: string } }).params?.code;
     const fields = err.issues.map((issue) => ({
@@ -124,10 +150,11 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       .map(customCodeOf)
       .find((candidate): candidate is ErrorCode => candidate !== undefined && isErrorCode(candidate));
     const code: ErrorCode = customCode ?? 'VALIDATION_FAILED';
-    res.status(ERROR_CATALOGUE.VALIDATION_FAILED.status).json({
+    sendLocalizedError(res, locale, code, ERROR_CATALOGUE.VALIDATION_FAILED.status, {
       code,
       message: localizedErrorMessage(locale, code, message),
       details: { fields },
+      requestId,
     });
     return;
   }
@@ -145,12 +172,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   if (prismaMapping) {
     requestLogger.warn({ err }, prismaMapping.log);
     const status = ERROR_CATALOGUE[prismaMapping.code].status;
-    res.status(status).json({ code: prismaMapping.code, message: prismaMapping.message });
+    sendLocalizedError(res, locale, prismaMapping.code, status, {
+      code: prismaMapping.code,
+      message: localizedErrorMessage(locale, prismaMapping.code, prismaMapping.message),
+      requestId,
+    });
     return;
   }
 
   // Log the full error (including stack) server-side only. The response
   // body is the safe envelope and never leaks internal details.
   requestLogger.error({ err }, 'Unhandled error');
-  res.status(ERROR_CATALOGUE.INTERNAL.status).json({ code: 'INTERNAL', message: 'Internal server error.' });
+  sendLocalizedError(res, locale, 'INTERNAL', ERROR_CATALOGUE.INTERNAL.status, {
+    code: 'INTERNAL',
+    message: localizedErrorMessage(locale, 'INTERNAL', 'Internal server error.'),
+    requestId,
+  });
 }

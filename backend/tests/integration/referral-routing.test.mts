@@ -168,7 +168,7 @@ describe('referral routing (specialty only)', () => {
         snapshotNotes: 'Unknown specialty.',
       });
       expect(res.status).toBe(422);
-      expect(res.body).toEqual({ message: 'The target specialty does not exist.', code: 'SPECIALTY_NOT_FOUND' });
+      expect(res.body).toEqual({ message: 'The target specialty does not exist.', code: 'SPECIALTY_NOT_FOUND', requestId: expect.any(String) });
     }
     expect(await prisma.referral.count({ where: { sourceConsultationId: consultationId } })).toBe(0);
   });
@@ -237,5 +237,77 @@ describe('referral routing (specialty only)', () => {
     expect(res.body[0].targetDoctorId).toBe(doctorOther.profileId);
     expect(res.body[1].targetDoctorId).toBe(doctorBoth.profileId);
     expect(res.body[0].targetDoctorId).not.toBe(res.body[1].targetDoctorId);
+  });
+
+  // Issue #365: simultaneous specialty-only referrals must not pile onto one
+  // doctor just because every transaction read the same counts. The advisory
+  // lock per specialty serialises the count-and-insert, so the load stays even.
+  it('spreads simultaneous specialty-only referrals evenly across eligible doctors', async () => {
+    const concurrentSpecialtyId = await makeSpecialty(prisma, `Concurrent ${runId}`);
+    const doctors = [];
+    for (let index = 0; index < 3; index += 1) {
+      doctors.push(await makeDoctor(app, prisma, emailedTokens, runId + 700 + index, { specialtyId: concurrentSpecialtyId }));
+    }
+
+    // Build the consultations one at a time: consultationRitual generates
+    // slots for the same doctor/day, which collides if run in parallel.
+    const consultations = [];
+    for (let index = 0; index < 9; index += 1) {
+      consultations.push(await consultationRitual(app, patient, gp));
+    }
+    const responses = await Promise.all(
+      consultations.map(({ consultationId }, index) =>
+        createReferral(app, gp, {
+          sourceConsultationId: consultationId,
+          targetSpecialtyId: concurrentSpecialtyId,
+          snapshotNotes: `Concurrent referral ${index}.`,
+        }),
+      ),
+    );
+
+    for (const response of responses) {
+      expect(response.status, response.text).toBe(201);
+    }
+    const counts = new Map<string, number>();
+    for (const response of responses) {
+      const targetDoctorId = response.body.targetDoctorId as string;
+      counts.set(targetDoctorId, (counts.get(targetDoctorId) ?? 0) + 1);
+    }
+    const loads = doctors.map((doctor) => counts.get(doctor.profileId) ?? 0);
+    expect(loads.reduce((sum, value) => sum + value, 0)).toBe(9);
+    expect(Math.max(...loads) - Math.min(...loads)).toBeLessThanOrEqual(1);
+  });
+
+  // Issue #495: pausing new bookings also excludes a doctor from
+  // specialty-only routing, but an explicit (named-doctor) referral to them
+  // is unaffected.
+  it('never routes a specialty target onto a doctor who has paused new bookings, but an explicit referral to them still works', async () => {
+    const pausedSpecialtyId = await makeSpecialty(prisma, `Paused ${runId}`);
+    const active = await makeDoctor(app, prisma, emailedTokens, runId, { specialtyId: pausedSpecialtyId });
+    const paused = await makeDoctor(app, prisma, emailedTokens, runId, { specialtyId: pausedSpecialtyId });
+    await prisma.doctorProfile.update({
+      where: { id: paused.profileId },
+      data: { acceptingNewBookings: false },
+    });
+
+    const { consultationId } = await consultationRitual(app, patient, gp);
+    const routed = await createReferral(app, gp, {
+      sourceConsultationId: consultationId,
+      targetSpecialtyId: pausedSpecialtyId,
+      snapshotNotes: 'Routing should skip the paused doctor.',
+    });
+    expect(routed.status).toBe(201);
+    expect(routed.body.targetDoctorId).toBe(active.profileId);
+
+    // An explicit referral naming the paused doctor is unaffected.
+    const explicit = await consultationRitual(app, patient, gp);
+    const explicitReferral = await createReferral(app, gp, {
+      sourceConsultationId: explicit.consultationId,
+      targetDoctorId: paused.profileId,
+      targetSpecialtyId: pausedSpecialtyId,
+      snapshotNotes: 'Named explicitly, pausing does not apply.',
+    });
+    expect(explicitReferral.status).toBe(201);
+    expect(explicitReferral.body.targetDoctorId).toBe(paused.profileId);
   });
 });

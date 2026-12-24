@@ -7,8 +7,9 @@
 // prevents.
 //
 // `message` is the default human-readable text for the code. Call sites may
-// pass a more specific message, and (when a translation exists) the localized
-// text for the code wins; `message` is kept in the envelope for backwards
+// pass a more specific message, which English responses keep; for another
+// locale with a translation, the localized text for the code wins (see
+// `localizedErrorMessage`). `message` is kept in the envelope for backwards
 // compatibility, so clients must branch on `code`, never on `message`.
 //
 // The generated catalogue page is `docs/api/error-catalogue.md`
@@ -396,6 +397,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'An email-change request named the current address.',
     guidance: 'Send a different address.',
   },
+  UNSUPPORTED_LOCALE: {
+    status: 400,
+    module: 'auth',
+    message: 'That language is not supported. Supported languages are English and French.',
+    meaning: 'The requested preferred language is not in the supported list (en, fr).',
+    guidance: 'Send one of the supported locale values; the list comes from the i18n module.',
+  },
   INVALID_TOKEN: {
     status: 400,
     module: 'auth',
@@ -416,6 +424,13 @@ export const ERROR_CATALOGUE = {
     message: 'This token has expired.',
     meaning: 'The token passed its TTL.',
     guidance: 'Request a new token.',
+  },
+  INVALID_PHONE: {
+    status: 400,
+    module: 'auth',
+    message: 'Phone number must be a valid E.164 number.',
+    meaning: 'The supplied phone number could not be normalised to E.164.',
+    guidance: 'Send a number in E.164 form, for example +2348000000000, or null to clear it.',
   },
   INVALID_VERIFICATION_TOKEN: {
     status: 400,
@@ -684,6 +699,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'The guardianship was revoked or the dependent reached the age of majority.',
     guidance: 'Stop acting for this patient; an adult must use their own account.',
   },
+  DEPENDENT_HAS_RECORDS: {
+    status: 409,
+    module: 'patients',
+    message: 'This dependent cannot be removed because records already exist for them.',
+    meaning: 'A retention hold or database foreign-key constraint reports existing clinical or access records for the dependent.',
+    guidance: 'Keep the dependent profile; profiles with records cannot be deleted.',
+  },
   EXPORT_NOT_FOUND: {
     status: 404,
     module: 'patients',
@@ -920,6 +942,13 @@ export const ERROR_CATALOGUE = {
   // ---------------------------------------------------------------------------
   // Appointments
   // ---------------------------------------------------------------------------
+  DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS: {
+    status: 409,
+    module: 'appointments',
+    message: 'This doctor is not currently accepting new bookings.',
+    meaning: 'DoctorProfile.acceptingNewBookings is false for the slot’s doctor (issue #495). Checked before the slot claim, inside the booking transaction.',
+    guidance: 'Pick another doctor. This does not affect your existing appointments, explicit referrals to this doctor, or follow-up bookings with them.',
+  },
   SLOT_TAKEN: {
     status: 409,
     module: 'appointments',
@@ -1577,6 +1606,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'Fulfillment was requested for a prescription with no items.',
     guidance: 'Issue the prescription with at least one item.',
   },
+  PRESCRIPTION_DUPLICATE_DRUG: {
+    status: 400,
+    module: 'prescriptions',
+    message: 'Duplicate drug in prescription.',
+    meaning: 'The same drug appears more than once in one prescription, whatever its dosage.',
+    guidance: 'List each drug once. A correction is a new prescription with supersedesPrescriptionId.',
+  },
 
   // ---------------------------------------------------------------------------
   // Lab orders
@@ -1759,6 +1795,27 @@ export const ERROR_CATALOGUE = {
     message: 'This fulfillment record has already reached a terminal state.',
     meaning: 'No further updates are possible on a terminal record.',
     guidance: 'Re-read the record.',
+  },
+  FULFILLMENT_NOT_FULFILLED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt can only be confirmed after the fulfillment record is fulfilled.',
+    meaning: 'The record is pending, in progress, partially fulfilled or rejected.',
+    guidance: 'Wait until every item under the record is dispensed before confirming receipt.',
+  },
+  FULFILLMENT_ALREADY_CONFIRMED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'Receipt for this fulfillment record has already been confirmed.',
+    meaning: 'Receipt confirmation is a one-shot transition.',
+    guidance: 'Re-read the record; no further confirmation is needed.',
+  },
+  FULFILLMENT_CONFIRMATION_WINDOW_ELAPSED: {
+    status: 409,
+    module: 'pharmacy-orders',
+    message: 'The receipt confirmation window has elapsed.',
+    meaning: 'The fulfilled record is older than ORDER_CONFIRMATION_WINDOW_HOURS.',
+    guidance: 'No patient confirmation is possible after the window; the expiry job auto-confirms it.',
   },
   FULFILLMENT_REJECTED: {
     status: 409,
@@ -2029,6 +2086,13 @@ export const ERROR_CATALOGUE = {
     message: 'A timestamp is invalid.',
     meaning: 'A timestamp query parameter could not be parsed.',
     guidance: 'Send an ISO-8601 timestamp.',
+  },
+  SORT_PRICE_REQUIRES_CATALOG_ITEM: {
+    status: 400,
+    module: 'facilities',
+    message: 'sort=price requires catalogItemCode.',
+    meaning: 'Prices in different assets are not comparable, so sorting by price needs a priced catalog item.',
+    guidance: 'Send catalogItemCode (and optionally asset) together with sort=price.',
   },
   PRICE_EFFECTIVE_FROM_CONFLICT: {
     status: 409,
@@ -2416,6 +2480,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'The per-user concurrent stream limit was reached.',
     guidance: 'Close an existing stream before opening another.',
   },
+  SMS_PHONE_REQUIRED: {
+    status: 400,
+    module: 'notifications',
+    message: 'Set a phone number before changing SMS consent.',
+    meaning: 'The caller has no phone number on the account.',
+    guidance: 'Set a phone number with PATCH /auth/phone, then retry.',
+  },
 
   // ---------------------------------------------------------------------------
   // Medications, rate limiting, audit, flags, metrics, lab tests
@@ -2448,6 +2519,13 @@ export const ERROR_CATALOGUE = {
     meaning: 'No feature flag matches the identifier.',
     guidance: 'Check the flag key.',
   },
+  FLAG_IN_USE: {
+    status: 409,
+    module: 'flags',
+    message: 'This feature flag is still referenced in code and cannot be deleted.',
+    meaning: 'The flag key is on the exported list of code-referenced flags.',
+    guidance: 'Stop referencing the flag in code before deleting it.',
+  },
   METRICS_UNAVAILABLE: {
     status: 503,
     module: 'metrics',
@@ -2461,6 +2539,27 @@ export const ERROR_CATALOGUE = {
     message: 'Lab test not found.',
     meaning: 'No lab test matches the catalog code.',
     guidance: 'Pick a code from the lab test catalogue.',
+  },
+  LAB_TEST_DUPLICATE: {
+    status: 409,
+    module: 'lab-tests',
+    message: 'Lab test with this code or name already exists.',
+    meaning: 'An admin tried to create a lab test whose code or name is already in the catalogue.',
+    guidance: 'Pick a different code/name, or update the existing row instead.',
+  },
+  MEDICATION_NOT_FOUND: {
+    status: 404,
+    module: 'medications',
+    message: 'Medication not found.',
+    meaning: 'No medication matches the identifier.',
+    guidance: 'Check the medication id.',
+  },
+  MEDICATION_DUPLICATE: {
+    status: 409,
+    module: 'medications',
+    message: 'Medication with this generic name, strength, form and route already exists.',
+    meaning: 'An admin tried to create or update a medication to a (genericName, strength, form, route) tuple already in the catalogue.',
+    guidance: 'Pick different variant fields, or update the existing row instead.',
   },
 } as const satisfies Record<string, ErrorDefinition>;
 

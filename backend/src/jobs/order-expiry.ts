@@ -33,11 +33,14 @@ export async function expireUnconfirmedOrders(
   capHit: boolean;
 }> {
   const threshold = new Date(Date.now() - windowHours * 60 * 60 * 1000);
+  const batchSize = options.batchSize ?? config.expirySweeps.batchSize;
+  const maxPerRun = options.maxPerRun ?? config.expirySweeps.maxPerRun;
+  const loggerOption = options.logger ?? logger;
   const sweep = await runBatchedSweep<{ id: string }, string>({
     job: 'order-expiry',
-    batchSize: options.batchSize ?? config.expirySweeps.batchSize,
-    maxPerRun: options.maxPerRun ?? config.expirySweeps.maxPerRun,
-    logger: options.logger ?? logger,
+    batchSize,
+    maxPerRun,
+    logger: loggerOption,
     selectBatch: (afterId, limit) =>
       prisma.order.findMany({
         where: {
@@ -88,12 +91,64 @@ export async function expireUnconfirmedOrders(
     },
   });
 
+  // Issue #515 (ADR 0019 Phase B part 1): FulfillmentRecord receipt
+  // confirmation follows the same window and conditional update. The legacy
+  // Order sweep above keeps its own cursor and counts; totals are summed so
+  // callers and existing tests keep the same result shape.
+  const fulfillmentSweep = await runBatchedSweep<{ id: string }, string>({
+    job: 'fulfillment-record-expiry',
+    batchSize,
+    maxPerRun,
+    logger: loggerOption,
+    selectBatch: (afterId, limit) =>
+      prisma.fulfillmentRecord.findMany({
+        where: {
+          ...(afterId === null ? {} : { id: { gt: afterId } }),
+          status: 'fulfilled',
+          confirmedAt: null,
+          updatedAt: { lt: threshold },
+        },
+        orderBy: { id: 'asc' },
+        take: limit,
+        select: { id: true },
+      }),
+    cursorFrom: (row) => row.id,
+    processBatch: async (rows) => {
+      let confirmed = 0;
+      for (const row of rows) {
+        await prisma.$transaction(async (tx) => {
+          const updated = await tx.fulfillmentRecord.updateMany({
+            where: {
+              id: row.id,
+              status: 'fulfilled',
+              confirmedAt: null,
+              updatedAt: { lt: threshold },
+            },
+            data: { confirmedAt: new Date() },
+          });
+          if (updated.count > 0) {
+            confirmed += updated.count;
+            await record(tx, SYSTEM_ACTOR, {
+              entityType: 'FulfillmentRecord',
+              entityId: row.id,
+              action: 'fulfillment.receipt_confirmed',
+              fromState: 'fulfilled',
+              toState: 'confirmed',
+              metadata: { confirmationSource: 'timeout' },
+            });
+          }
+        });
+      }
+      return { expired: confirmed, skipped: rows.length - confirmed };
+    },
+  });
+
   return {
-    confirmedCount: sweep.expired,
-    selectedCount: sweep.selected,
-    skippedCount: sweep.skipped,
-    batches: sweep.batches,
-    capHit: sweep.capHit,
+    confirmedCount: sweep.expired + fulfillmentSweep.expired,
+    selectedCount: sweep.selected + fulfillmentSweep.selected,
+    skippedCount: sweep.skipped + fulfillmentSweep.skipped,
+    batches: sweep.batches + fulfillmentSweep.batches,
+    capHit: sweep.capHit || fulfillmentSweep.capHit,
   };
 }
 

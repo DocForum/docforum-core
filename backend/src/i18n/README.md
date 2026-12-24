@@ -39,6 +39,8 @@ When formatted with `{ count: 5 }`, this produces text including "5 minutes".
 
 If a message key is missing from a locale's catalogue, the English source catalogue (`en.json`) is used as fallback. If the key is missing everywhere, the key itself is returned as the message text.
 
+Error messages (`localizedErrorMessage`) work differently: an English response always keeps the message the error was thrown with, which can be more specific than the `errors.<CODE>` text, so adding an English entry never changes English output. Another locale gets its `errors.<CODE>` translation when one exists, and the thrown message otherwise.
+
 ## How locale is chosen
 
 1. **Stored user preference** — checked first via `resolveLocale(preferred, acceptLanguage)`
@@ -51,7 +53,7 @@ The `resolveLocale` function in `src/i18n/index.ts` implements this logic.
 
 The following CI checks run on every PR:
 
-- `npm run i18n:check` — validates message key naming and catalogue consistency
+- `npm run i18n:check` — fails when a locale's keys differ from `en.json`, a message is not valid ICU syntax, a translation's placeholders (`{link}`, `{minutes, plural, ...}`) differ from English, or an `errors.<CODE>` key names a code missing from `src/error-catalogue.ts`
 - `npm run notifications:check` — validates notification template structure
 
 ## Adding a new translated message (worked example)
@@ -93,7 +95,7 @@ import { localizedErrorMessage, formatMessage } from './src/i18n/index';
 localizedErrorMessage('fr', 'EMAIL_NOT_VERIFIED', 'fallback');
 // → 'Vérifiez votre adresse e-mail avant de continuer.'
 
-// English fallback
+// English keeps the thrown message
 localizedErrorMessage('en', 'EMAIL_NOT_VERIFIED', 'fallback');
-// → 'Verify your email address before continuing.'
+// → 'fallback'
 ```

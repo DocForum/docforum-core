@@ -897,4 +897,242 @@ describe('guardian and dependent profiles', () => {
       });
     });
   });
+
+  describe('issue #498: editing a dependent profile', () => {
+    it('lets an active guardian update fullName and/or dateOfBirth with If-Match and records an AuditEvent without PII in metadata', async () => {
+      const created = await createDependent(g1, { fullName: 'Original Name', dateOfBirth: yearsAgo(6) });
+      expect(created.status).toBe(201);
+      expect(created.headers.etag).toBe('"1"');
+      const depId = created.body.id as string;
+
+      const updatedName = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', created.headers.etag)
+        .send({ fullName: 'Corrected Name' });
+      expect(updatedName.status, JSON.stringify(updatedName.body)).toBe(200);
+      expect(updatedName.headers.etag).toBe('"2"');
+      expect(updatedName.body).toMatchObject({
+        id: depId,
+        fullName: 'Corrected Name',
+        dateOfBirth: `${yearsAgo(6)}T00:00:00.000Z`,
+        version: 2,
+      });
+
+      const newDob = yearsAgo(7);
+      const updatedDob = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', updatedName.headers.etag)
+        .send({ dateOfBirth: newDob });
+      expect(updatedDob.status, JSON.stringify(updatedDob.body)).toBe(200);
+      expect(updatedDob.headers.etag).toBe('"3"');
+      expect(updatedDob.body).toMatchObject({
+        id: depId,
+        fullName: 'Corrected Name',
+        dateOfBirth: `${newDob}T00:00:00.000Z`,
+        version: 3,
+      });
+
+      const events = await prisma.auditEvent.findMany({
+        where: { entityType: 'PatientProfile', entityId: depId, action: 'dependent.updated' },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({
+        actorUserId: g1.userId,
+        actorRole: 'patient',
+        fromState: '1',
+        toState: '2',
+      });
+      const serializedMeta = JSON.stringify(events.map((e) => e.metadata));
+      expect(serializedMeta).not.toContain('Original Name');
+      expect(serializedMeta).not.toContain('Corrected Name');
+      expect(serializedMeta).not.toContain(newDob);
+      expect(serializedMeta).not.toContain(yearsAgo(6));
+    });
+
+    it('rejects missing (428), malformed (400), and stale (412) If-Match preconditions', async () => {
+      const created = await createDependent(g1, { fullName: 'Concurrency Kid', dateOfBirth: yearsAgo(5) });
+      expect(created.status).toBe(201);
+      const depId = created.body.id as string;
+
+      const missing = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .send({ fullName: 'No ETag' });
+      expect(missing.status).toBe(428);
+      expect(missing.body.code).toBe('IF_MATCH_REQUIRED');
+
+      const weak = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', 'W/"1"')
+        .send({ fullName: 'Weak ETag' });
+      expect(weak.status).toBe(400);
+      expect(weak.body.code).toBe('INVALID_IF_MATCH');
+
+      const first = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', '"1"')
+        .send({ fullName: 'First Edit' });
+      expect(first.status).toBe(200);
+
+      const stale = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', '"1"')
+        .send({ fullName: 'Stale Edit' });
+      expect(stale.status).toBe(412);
+      expect(stale.body.code).toBe('VERSION_CONFLICT');
+
+      const stored = await prisma.patientProfile.findUniqueOrThrow({ where: { id: depId } });
+      expect(stored.fullName).toBe('First Edit');
+      expect(stored.version).toBe(2);
+    });
+
+    it('refuses a dateOfBirth that would make the dependent already of age without ending guardianship', async () => {
+      const created = await createDependent(g1, { fullName: 'Still Minor', dateOfBirth: yearsAgo(10) });
+      expect(created.status).toBe(201);
+      const depId = created.body.id as string;
+
+      const res = await request(app)
+        .patch(`/patients/me/dependents/${depId}`)
+        .set(auth(g1))
+        .set('If-Match', '"1"')
+        .send({ dateOfBirth: yearsAgo(18) });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('DEPENDENT_NOT_A_MINOR');
+
+      const guardianship = await prisma.guardianship.findUniqueOrThrow({
+        where: { guardianUserId_dependentProfileId: { guardianUserId: g1.userId, dependentProfileId: depId } },
+      });
+      expect(guardianship.revokedAt).toBeNull();
+      const listed = await request(app).get('/patients/me/dependents').set(auth(g1));
+      expect(listed.body.map((d: { id: string }) => d.id)).toContain(depId);
+    });
+
+    it('refuses ended guardianship (403 GUARDIANSHIP_INACTIVE) and non-guardian profiles (404)', async () => {
+      const adultChild = await createDependent(g1, { fullName: 'Aged Out', dateOfBirth: yearsAgo(10) });
+      expect(adultChild.status).toBe(201);
+      const agedId = adultChild.body.id as string;
+      await prisma.patientProfile.update({
+        where: { id: agedId },
+        data: { dateOfBirth: new Date(`${yearsAgo(18)}T00:00:00.000Z`) },
+      });
+
+      const ended = await request(app)
+        .patch(`/patients/me/dependents/${agedId}`)
+        .set(auth(g1))
+        .set('If-Match', '"1"')
+        .send({ fullName: 'Too Late' });
+      expect(ended.status).toBe(403);
+      expect(ended.body.code).toBe('GUARDIANSHIP_INACTIVE');
+
+      // Other guardian's dependent, adult patient, caller's own profile, unknown id -> 404.
+      for (const targetId of [d2, adult.profileId, g1.profileId, '00000000-0000-0000-0000-000000000000']) {
+        const res = await request(app)
+          .patch(`/patients/me/dependents/${targetId}`)
+          .set(auth(g1))
+          .set('If-Match', '"1"')
+          .send({ fullName: 'Not Allowed' });
+        expect(res.status, `targetId=${targetId}`).toBe(404);
+      }
+    });
+  });
+
+  describe('issue #499: removing an empty dependent profile', () => {
+    it('deletes an empty dependent and its guardianship in one transaction with an AuditEvent', async () => {
+      const created = await createDependent(g1, { fullName: 'Empty Dependent', dateOfBirth: yearsAgo(4) });
+      expect(created.status).toBe(201);
+      const depId = created.body.id as string;
+
+      const del = await request(app)
+        .delete(`/patients/me/dependents/${depId}`)
+        .set(auth(g1));
+      expect(del.status).toBe(204);
+
+      expect(await prisma.patientProfile.findUnique({ where: { id: depId } })).toBeNull();
+      expect(
+        await prisma.guardianship.findUnique({
+          where: { guardianUserId_dependentProfileId: { guardianUserId: g1.userId, dependentProfileId: depId } },
+        }),
+      ).toBeNull();
+
+      const listed = await request(app).get('/patients/me/dependents').set(auth(g1));
+      expect(listed.body.map((d: { id: string }) => d.id)).not.toContain(depId);
+
+      const audit = await prisma.auditEvent.findFirstOrThrow({
+        where: { entityType: 'PatientProfile', entityId: depId, action: 'dependent.deleted' },
+      });
+      expect(audit).toMatchObject({
+        actorUserId: g1.userId,
+        actorRole: 'patient',
+        fromState: 'active',
+        toState: 'deleted',
+      });
+    });
+
+    it('refuses to delete a dependent with an appointment (409 via hold check and via RESTRICT FK fallback)', async () => {
+      const created = await createDependent(g1, { fullName: 'Booked Dependent', dateOfBirth: yearsAgo(5) });
+      expect(created.status).toBe(201);
+      const depId = created.body.id as string;
+
+      const booked = await book(g1, { availabilitySlotId: nextSlot(), patientProfileId: depId });
+      expect(booked.status).toBe(201);
+
+      // 1. Retention hold reports the appointment -> 409 DEPENDENT_HAS_RECORDS.
+      const refusedByHold = await request(app)
+        .delete(`/patients/me/dependents/${depId}`)
+        .set(auth(g1));
+      expect(refusedByHold.status).toBe(409);
+      expect(refusedByHold.body.code).toBe('DEPENDENT_HAS_RECORDS');
+      expect(await prisma.patientProfile.findUnique({ where: { id: depId } })).not.toBeNull();
+
+      // 2. Fallback: even if no hold reported the record, the RESTRICT FK refusal
+      // still surfaces as 409 DEPENDENT_HAS_RECORDS rather than 500, and the
+      // guardianship delete inside the transaction rolls back.
+      const patients = await import('../../src/modules/patients/services/index.js');
+      const { RETENTION_HOLDS } = await import('../../src/retention-holds.js');
+      const apptHold = RETENTION_HOLDS.find((h) => h.name === 'appointments')!;
+      patients.unregisterRetentionHold('appointments');
+      try {
+        const refusedByFk = await request(app)
+          .delete(`/patients/me/dependents/${depId}`)
+          .set(auth(g1));
+        expect(refusedByFk.status).toBe(409);
+        expect(refusedByFk.body.code).toBe('DEPENDENT_HAS_RECORDS');
+        expect(await prisma.patientProfile.findUnique({ where: { id: depId } })).not.toBeNull();
+        expect(
+          await prisma.guardianship.findUnique({
+            where: { guardianUserId_dependentProfileId: { guardianUserId: g1.userId, dependentProfileId: depId } },
+          }),
+        ).not.toBeNull();
+      } finally {
+        patients.registerRetentionHold(apptHold);
+      }
+    });
+
+    it("refuses someone else's dependent (404) and ended guardianships (403)", async () => {
+      for (const targetId of [d2, adult.profileId, g1.profileId, '00000000-0000-0000-0000-000000000000']) {
+        const res = await request(app)
+          .delete(`/patients/me/dependents/${targetId}`)
+          .set(auth(g1));
+        expect(res.status, `targetId=${targetId}`).toBe(404);
+      }
+
+      const aged = await createDependent(g1, { fullName: 'Aged Delete', dateOfBirth: yearsAgo(10) });
+      expect(aged.status).toBe(201);
+      await prisma.patientProfile.update({
+        where: { id: aged.body.id },
+        data: { dateOfBirth: new Date(`${yearsAgo(18)}T00:00:00.000Z`) },
+      });
+      const ended = await request(app)
+        .delete(`/patients/me/dependents/${aged.body.id}`)
+        .set(auth(g1));
+      expect(ended.status).toBe(403);
+      expect(ended.body.code).toBe('GUARDIANSHIP_INACTIVE');
+    });
+  });
 });

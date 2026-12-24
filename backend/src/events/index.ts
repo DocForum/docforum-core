@@ -1,5 +1,6 @@
 import type { OutboxEvent, Prisma } from '@prisma/client';
 import { z } from 'zod';
+import { config } from '../config';
 import { prisma } from '../db/prisma-client';
 
 const uuid = z.string().uuid();
@@ -23,6 +24,7 @@ export const eventPayloadSchemas = {
 	'order.fulfilled': orderPayload,
 	'order.rejected': orderPayload,
 	'order.expired': orderPayload,
+	'order.expiry_reminder': orderPayload,
 } as const;
 
 export type DomainEventType = keyof typeof eventPayloadSchemas;
@@ -65,4 +67,46 @@ export function listDeadLetterEvents(limit = 50) {
 		orderBy: [{ deadLetteredAt: 'desc' }, { id: 'desc' }],
 		take: limit,
 	});
+}
+
+export interface OutboxBacklogStats {
+	/** Dead events plus pending events older than the configured threshold. */
+	count: number;
+	deadCount: number;
+	pendingBacklogCount: number;
+	oldestAgeSeconds: number | null;
+}
+
+type OutboxBacklogRow = {
+	deadCount: bigint;
+	pendingBacklogCount: bigint;
+	oldestCreatedAt: Date | null;
+};
+
+/**
+ * Backlog counts for the admin overview (Phase 8, issue #505). One aggregate
+ * query over the existing (status, availableAt, createdAt, id) index; it
+ * counts only and never selects payloads or lastError text.
+ */
+export async function getOutboxBacklogStats(now: Date = new Date()): Promise<OutboxBacklogStats> {
+	const staleBefore = new Date(now.getTime() - config.outbox.pendingBacklogMinutes * 60_000);
+	const [row] = await prisma.$queryRaw<OutboxBacklogRow[]>`
+		SELECT
+			COUNT(*) FILTER (WHERE "status" = 'dead') AS "deadCount",
+			COUNT(*) FILTER (WHERE "status" = 'pending' AND "createdAt" < ${staleBefore}) AS "pendingBacklogCount",
+			MIN("createdAt") FILTER (
+				WHERE "status" = 'dead' OR ("status" = 'pending' AND "createdAt" < ${staleBefore})
+			) AS "oldestCreatedAt"
+		FROM "OutboxEvent"
+		WHERE "status" IN ('dead', 'pending')
+	`;
+	const deadCount = Number(row?.deadCount ?? 0n);
+	const pendingBacklogCount = Number(row?.pendingBacklogCount ?? 0n);
+	const oldest = row?.oldestCreatedAt ?? null;
+	return {
+		count: deadCount + pendingBacklogCount,
+		deadCount,
+		pendingBacklogCount,
+		oldestAgeSeconds: oldest ? Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1000)) : null,
+	};
 }

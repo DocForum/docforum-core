@@ -169,6 +169,42 @@ export async function expireLabOrder(
 }
 
 /**
+ * Issue #543: send at most one expiry reminder for an unfulfilled lab order
+ * that is still `issued` and has not yet expired. Uses a conditional UPDATE on
+ * `expiryReminderSentAt: null` so concurrent sweeps cannot double-notify.
+ */
+export async function remindLabOrderExpiry(
+  labOrderId: string,
+  now: Date,
+  actor: AuditActor,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.labOrder.updateMany({
+      where: {
+        id: labOrderId,
+        status: 'issued',
+        expiryReminderSentAt: null,
+        expiresAt: { not: null, gt: now },
+      },
+      data: { expiryReminderSentAt: now },
+    });
+    if (result.count !== 1) return false;
+
+    await publish(tx, 'order.expiry_reminder', { orderType: 'lab_order', orderId: labOrderId });
+
+    await record(tx, actor, {
+      entityType: 'LabOrder',
+      entityId: labOrderId,
+      action: 'lab_order.expiry_reminder',
+      fromState: 'issued',
+      toState: 'issued',
+    });
+
+    return true;
+  });
+}
+
+/**
  * Issue #314: one lab order by id for an authorised viewer (see
  * pharmacyOrdersService.canViewOrder); 404 for everyone else. Notes are
  * clinical text: decrypted for the issuing doctor and admins only, `null`

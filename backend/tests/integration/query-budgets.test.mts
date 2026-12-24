@@ -49,11 +49,15 @@ describe('query budgets for list endpoints', () => {
 
   let smallPatientToken: string;
   let manyPatientToken: string;
+  let smallPatientUserId: string;
+  let manyPatientUserId: string;
   let smallDoctorToken: string;
   let manyDoctorToken: string;
   let smallFacilityToken: string;
   let manyFacilityToken: string;
   let adminToken: string;
+  let smallDoctorId: string;
+  let manyDoctorId: string;
 
   async function createUser(role: Role, label: string) {
     const user = await prisma.user.create({
@@ -150,8 +154,12 @@ describe('query budgets for list endpoints', () => {
     const manyDoctor = await createDoctor('many');
     smallPatientToken = smallPatient.token;
     manyPatientToken = manyPatient.token;
+    smallPatientUserId = smallPatient.user.id;
+    manyPatientUserId = manyPatient.user.id;
     smallDoctorToken = smallDoctor.token;
     manyDoctorToken = manyDoctor.token;
+    smallDoctorId = smallDoctor.profile.id;
+    manyDoctorId = manyDoctor.profile.id;
 
     // One intake per patient so the intake list endpoint has data at both sizes.
     await prisma.intakeForm.createMany({
@@ -281,7 +289,8 @@ describe('query budgets for list endpoints', () => {
         return { scope: 'platform' as const, startDate: day, endDate: day, reason: `query budget closure ${index}` };
       }),
     });
-    adminToken = (await createUser('admin', 'closure-admin')).token;
+    const adminUser = await createUser('admin', 'closure-admin');
+    adminToken = adminUser.token;
 
     // Public doctor search: 50 verified doctors with a specialty and one open
     // slot each, plus the two doctors above. Measured with `limit=1` and
@@ -289,8 +298,10 @@ describe('query budgets for list endpoints', () => {
     const specialty = await prisma.specialty.create({
       data: { name: `Query Budget Specialty ${runId}`, slug: `query-budget-${runId}` },
     });
+    const directoryDoctorIds: string[] = [];
     for (let index = 0; index < 50; index += 1) {
       const doctor = await createDoctor(`directory-${index}`);
+      directoryDoctorIds.push(doctor.profile.id);
       await prisma.doctorSpecialty.create({
         data: { doctorProfileId: doctor.profile.id, specialtyId: specialty.id },
       });
@@ -303,6 +314,164 @@ describe('query budgets for list endpoints', () => {
         },
       });
     }
+
+    // Issue #473/#474/#475: fixtures for the still-unmeasured list endpoints.
+    // "Many" here means the side already carrying the 50-row fixtures above,
+    // so this just adds those endpoints' own data on top of the same two
+    // patient/doctor pairs rather than inventing new ones.
+
+    // Waitlist entries (patient).
+    await prisma.waitlistEntry.create({
+      data: {
+        patientProfileId: smallPatient.profile.id,
+        doctorProfileId: smallDoctor.profile.id,
+        earliestAcceptable: new Date('2031-06-01T00:00:00Z'),
+        latestAcceptable: new Date('2031-06-10T00:00:00Z'),
+        holdDurationMinutes: 30,
+      },
+    });
+    // One doctor per entry (reusing the directory doctors seeded above): the
+    // active-waitlist-entry unique index is per (patient, doctor, specialty),
+    // so 50 entries against the same doctor would collide on it.
+    await prisma.waitlistEntry.createMany({
+      data: directoryDoctorIds.map((doctorProfileId, index) => ({
+        patientProfileId: manyPatient.profile.id,
+        doctorProfileId,
+        earliestAcceptable: new Date(Date.UTC(2031, 6, 1 + index)),
+        latestAcceptable: new Date(Date.UTC(2031, 6, 5 + index)),
+        holdDurationMinutes: 30,
+      })),
+    });
+
+    // Follow-up requests (patient), one per consultation already seeded above.
+    await prisma.followUpRequest.create({
+      data: {
+        consultationId: smallConsultations[0]!,
+        doctorProfileId: smallDoctor.profile.id,
+        patientProfileId: smallPatient.profile.id,
+        windowStart: new Date('2031-06-01T00:00:00Z'),
+        windowEnd: new Date('2031-06-10T00:00:00Z'),
+      },
+    });
+    await prisma.followUpRequest.createMany({
+      data: manyConsultations.map((consultationId) => ({
+        consultationId,
+        doctorProfileId: manyDoctor.profile.id,
+        patientProfileId: manyPatient.profile.id,
+        windowStart: new Date('2031-06-01T00:00:00Z'),
+        windowEnd: new Date('2031-06-10T00:00:00Z'),
+      })),
+    });
+
+    // Payment intents (patient history + facility ledger): one per
+    // prescription already seeded above (1 for the small side, 50 for the
+    // many side), so both the patient's and the facility's lists share the
+    // 1/50 pair without a second round of order fixtures.
+    const smallPrescriptionForPayment = await prisma.prescription.findFirstOrThrow({
+      where: { patientProfileId: smallPatient.profile.id },
+    });
+    await prisma.paymentIntent.create({
+      data: {
+        prescriptionId: smallPrescriptionForPayment.id,
+        patientProfileId: smallPatient.profile.id,
+        facilityId: smallFacility.profile.id,
+        amount: 1_000n,
+        assetCode: 'XLM',
+        status: 'escrowed',
+      },
+    });
+    const manyPrescriptionsForPayment = await prisma.prescription.findMany({
+      where: { patientProfileId: manyPatient.profile.id },
+    });
+    await prisma.paymentIntent.createMany({
+      data: manyPrescriptionsForPayment.map((prescription: { id: string }) => ({
+        prescriptionId: prescription.id,
+        patientProfileId: manyPatient.profile.id,
+        facilityId: manyFacility.profile.id,
+        amount: 1_000n,
+        assetCode: 'XLM',
+        status: 'escrowed' as const,
+      })),
+    });
+
+    // Unacknowledged lab results (doctor's abnormal-result tasks): one lab
+    // order + result + open acknowledgement per side.
+    async function seedUnacknowledgedLabResult(
+      patientProfileId: string,
+      doctorProfileId: string,
+      facilityProfileId: string,
+      consultationId: string,
+      label: string,
+    ) {
+      const labOrder = await prisma.labOrder.create({
+        data: {
+          consultationId,
+          patientProfileId,
+          orderingDoctorId: doctorProfileId,
+          facilityProfileId,
+          amountStroops: 500n,
+          testType: `query budget lab test ${label}`,
+        },
+      });
+      const labResult = await prisma.labResult.create({
+        data: {
+          labOrderId: labOrder.id,
+          fulfillingFacilityId: facilityProfileId,
+          abnormality: 'abnormal',
+        },
+      });
+      await prisma.labResultAcknowledgement.create({
+        data: {
+          labResultId: labResult.id,
+          orderingDoctorId: doctorProfileId,
+          severity: 'abnormal',
+          escalationDueAt: new Date(Date.now() + 24 * 60 * 60_000),
+        },
+      });
+    }
+    await seedUnacknowledgedLabResult(
+      smallPatient.profile.id,
+      smallDoctor.profile.id,
+      smallFacility.profile.id,
+      smallConsultations[0]!,
+      'small',
+    );
+    for (const [index, consultationId] of manyConsultations.entries()) {
+      await seedUnacknowledgedLabResult(
+        manyPatient.profile.id,
+        manyDoctor.profile.id,
+        manyFacility.profile.id,
+        consultationId,
+        `many-${index}`,
+      );
+    }
+
+    // Order disputes (admin queue): one order + dispute per side.
+    async function seedDispute(patientProfileId: string, facilityProfileId: string, label: string) {
+      const order = await prisma.order.create({
+        data: { orderType: 'pharmacy', patientProfileId, facilityProfileId },
+      });
+      await prisma.orderDispute.create({
+        data: { orderId: order.id, patientProfileId, reason: `query budget dispute ${label}` },
+      });
+    }
+    await seedDispute(smallPatient.profile.id, smallFacility.profile.id, 'small');
+    for (let index = 0; index < 50; index += 1) {
+      await seedDispute(manyPatient.profile.id, manyFacility.profile.id, `many-${index}`);
+    }
+
+    // Audit events (admin trail): seeded directly rather than relying on
+    // incidental side effects from the requests above, so the fixture holds
+    // exactly 50 rows regardless of what else in this file happens to log.
+    await prisma.auditEvent.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        actorUserId: adminUser.user.id,
+        actorRole: 'admin' as const,
+        entityType: 'Order',
+        entityId: `query-budget-audit-${runId}-${index}`,
+        action: 'order.viewed',
+      })),
+    });
   }, 240_000);
 
   afterAll(async () => {
@@ -430,6 +599,42 @@ describe('query budgets for list endpoints', () => {
     expect(fifty.response.body.items).toHaveLength(50);
   });
 
+  // Issue #548: the new `type` filter is applied DB-side, so it must not add
+  // a per-row query any more than the unfiltered list above does.
+  it('keeps GET /notifications?type=... constant from 1 to 50 matching notifications', async () => {
+    await prisma.notification.createMany({
+      data: Array.from({ length: 50 }, (_, index) => ({
+        userId: manyPatientUserId,
+        type: 'booking_confirmed',
+        payload: { appointmentId: `00000000-0000-4000-8000-1${String(index).padStart(11, '0')}` },
+      })),
+    });
+    await prisma.notification.create({
+      data: {
+        userId: smallPatientUserId,
+        type: 'booking_confirmed',
+        payload: { appointmentId: '00000000-0000-4000-8000-199999999999' },
+      },
+    });
+
+    const { one, fifty } = await expectConstantBudget(
+      2,
+      (a) =>
+        a
+          .get('/notifications?limit=50&type=booking_confirmed')
+          .set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) =>
+        a
+          .get('/notifications?limit=50&type=booking_confirmed')
+          .set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
+    expect(
+      fifty.response.body.items.every((item: { type: string }) => item.type === 'booking_confirmed'),
+    ).toBe(true);
+  });
+
   it('counts per request when two measured requests run concurrently', async () => {
     // The whole reason the counter is keyed by a request header rather than a
     // module-level number: parallel test files (and parallel requests) must not
@@ -486,5 +691,130 @@ describe('query budgets for list endpoints', () => {
     );
     expect(one.response.body.records).toHaveLength(1);
     expect(fifty.response.body.records).toHaveLength(50);
+  });
+
+  // Issue #473: the referring doctor's own created-referrals list. The
+  // "many" referrals above were all created by smallDoctor (targeting
+  // manyDoctor), and the one "small" referral was created by manyDoctor —
+  // so the same fixture pair gives a 1-row and a 50-row list here too.
+  it('keeps GET /referrals/created constant from 1 to 50 referrals', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/referrals/created').set('Authorization', `Bearer ${manyDoctorToken}`),
+      (a) => a.get('/referrals/created').set('Authorization', `Bearer ${smallDoctorToken}`),
+    );
+    expect(one.response.body).toHaveLength(1);
+    expect(fifty.response.body).toHaveLength(50);
+  });
+
+  it('keeps GET /appointments/waitlist/list constant from 1 to 50 entries', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/appointments/waitlist/list').set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) => a.get('/appointments/waitlist/list').set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    expect(one.response.body).toHaveLength(1);
+    expect(fifty.response.body).toHaveLength(50);
+  });
+
+  it('keeps GET /follow-ups/mine constant from 1 to 50 follow-ups', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/follow-ups/mine').set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) => a.get('/follow-ups/mine').set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    expect(one.response.body).toHaveLength(1);
+    expect(fifty.response.body).toHaveLength(50);
+  });
+
+  // Issue #474: patient payment history, facility ledger and the doctor's
+  // unacknowledged-result queue. Payment rows are seeded directly through
+  // Prisma (as the rest of this file does), so no escrow SDK call is ever
+  // made by these read-only list endpoints.
+  it('keeps GET /payments/mine constant from 1 to 50 payments', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      // 1 (auth) + 1 (patient profile) + 3 (paymentIntent is a
+      // protectedDelegate: each call opens its own transaction and issues
+      // two `SET LOCAL`/`set_config` statements before the real query).
+      5,
+      (a) => a.get('/payments/mine').set('Authorization', `Bearer ${smallPatientToken}`),
+      (a) => a.get('/payments/mine').set('Authorization', `Bearer ${manyPatientToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('keeps GET /payments/facility/ledger constant from 1 to 50 payments', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      // 1 (auth) + 1 (facility profile) + two separate paymentIntent calls
+      // in parallel (the page query and the aggregate), each a
+      // protectedDelegate transaction costing 3 queries: 2 + 3 + 3.
+      8,
+      (a) => a.get('/payments/facility/ledger').set('Authorization', `Bearer ${smallFacilityToken}`),
+      (a) => a.get('/payments/facility/ledger').set('Authorization', `Bearer ${manyFacilityToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('keeps GET /lab-results/unacknowledged constant from 1 to 50 results', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/lab-results/unacknowledged').set('Authorization', `Bearer ${smallDoctorToken}`),
+      (a) => a.get('/lab-results/unacknowledged').set('Authorization', `Bearer ${manyDoctorToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
+  });
+
+  // Issue #475: the admin list endpoints. /admin/users and
+  // /admin/audit-events already have far more than 50 rows from the fixtures
+  // above, so they're measured by `limit` (result size) the same way
+  // GET /doctors is above; the referral queue and dispute queue are measured
+  // by the same small/many profile pair as the rest of the suite.
+  it('keeps GET /admin/users constant from 1 to 50 results', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      3,
+      (a) => a.get('/admin/users?limit=1').set('Authorization', `Bearer ${adminToken}`),
+      (a) => a.get('/admin/users?limit=50').set('Authorization', `Bearer ${adminToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
+  });
+
+  it('keeps GET /admin/audit-events constant from 1 to 50 results', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      2,
+      (a) => a.get('/admin/audit-events?limit=1').set('Authorization', `Bearer ${adminToken}`),
+      (a) => a.get('/admin/audit-events?limit=50').set('Authorization', `Bearer ${adminToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
+  });
+
+  it('keeps GET /referrals/admin/queue constant from 1 to 50 referrals', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      2,
+      (a) =>
+        a
+          .get(`/referrals/admin/queue?targetDoctorId=${smallDoctorId}`)
+          .set('Authorization', `Bearer ${adminToken}`),
+      (a) =>
+        a
+          .get(`/referrals/admin/queue?targetDoctorId=${manyDoctorId}`)
+          .set('Authorization', `Bearer ${adminToken}`),
+    );
+    expect(one.response.body).toHaveLength(1);
+    expect(fifty.response.body).toHaveLength(50);
+  });
+
+  it('keeps GET /admin/orders/disputes constant from 1 to 50 disputes', async () => {
+    const { one, fifty } = await expectConstantBudget(
+      7,
+      (a) => a.get('/admin/orders/disputes?limit=1').set('Authorization', `Bearer ${adminToken}`),
+      (a) => a.get('/admin/orders/disputes?limit=50').set('Authorization', `Bearer ${adminToken}`),
+    );
+    expect(one.response.body.items).toHaveLength(1);
+    expect(fifty.response.body.items).toHaveLength(50);
   });
 });

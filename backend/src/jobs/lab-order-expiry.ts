@@ -81,7 +81,73 @@ export async function runExpireUnfulfilledOrders(
     },
   });
 
+  const reminded = await runRemindExpiringLabOrders(now, max, options);
+  void reminded;
+
   return { expired: sweep.expired, selected: sweep.selected, skipped: sweep.skipped, batches: sweep.batches, capHit: sweep.capHit };
+}
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** Issue #543: remind patients once before an issued lab order expires. */
+export async function runRemindExpiringLabOrders(
+  now: Date = new Date(),
+  max: number = config.expirySweeps.maxPerRun,
+  options: LabOrderExpirySweepOptions = {},
+): Promise<{ reminded: number; selected: number; skipped: number; batches: number; capHit: boolean }> {
+  const routineCutoff = new Date(now.getTime() + config.labOrders.routineReminderDays * MS_PER_DAY);
+  const urgentCutoff = new Date(now.getTime() + config.labOrders.urgentReminderDays * MS_PER_DAY);
+
+  const sweep = await runBatchedSweep<{ id: string; expiresAt: Date | null }, LabCursor>({
+    job: 'lab-order-expiry-reminder',
+    batchSize: options.batchSize ?? config.expirySweeps.batchSize,
+    maxPerRun: max,
+    logger: options.logger ?? logger,
+    selectBatch: (after, limit) =>
+      prisma.labOrder.findMany({
+        where: {
+          status: 'issued',
+          expiryReminderSentAt: null,
+          OR: [
+            { urgency: 'routine', expiresAt: { gt: now, lte: routineCutoff } },
+            { urgency: 'urgent', expiresAt: { gt: now, lte: urgentCutoff } },
+          ],
+          ...(after === null
+            ? {}
+            : {
+                AND: [
+                  {
+                    OR: [
+                      { expiresAt: { gt: after.expiresAt } },
+                      { expiresAt: after.expiresAt, id: { gt: after.id } },
+                    ],
+                  },
+                ],
+              }),
+        },
+        orderBy: [{ expiresAt: 'asc' }, { id: 'asc' }],
+        take: limit,
+        select: { id: true, expiresAt: true },
+      }),
+    cursorFrom: (row) => ({ expiresAt: row.expiresAt as Date, id: row.id }),
+    processBatch: async (rows) => {
+      let reminded = 0;
+      for (const row of rows) {
+        if (await labOrdersService.remindLabOrderExpiry(row.id, now, SYSTEM_ACTOR)) {
+          reminded += 1;
+        }
+      }
+      return { expired: reminded, skipped: rows.length - reminded };
+    },
+  });
+
+  return {
+    reminded: sweep.expired,
+    selected: sweep.selected,
+    skipped: sweep.skipped,
+    batches: sweep.batches,
+    capHit: sweep.capHit,
+  };
 }
 
 /** Backwards-compatible entry point: the scheduler and existing tests expect a count. */
@@ -91,4 +157,37 @@ export async function expireUnfulfilledOrders(
   options: LabOrderExpirySweepOptions = {},
 ): Promise<number> {
   return (await runExpireUnfulfilledOrders(now, max, options)).expired;
+}
+
+/**
+ * Scheduler for the sweep above (issue #453). Previously an inline hourly
+ * setInterval in src/server.ts with no startup run and failures swallowed.
+ * Runs once at startup like the other expiry sweeps, then on
+ * LAB_ORDER_EXPIRY_SWEEP_INTERVAL_SECONDS (default hourly, as before).
+ * Failures are logged by error type only. Started from src/server.ts only.
+ */
+export function startLabOrderExpiryJob(): () => void {
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void expireUnfulfilledOrders()
+      .then((expired) => {
+        if (expired > 0) {
+          logger.info(`[jobs] lab-order expiry: ${expired} expired`);
+        }
+      })
+      .catch((err) => {
+        logger.error(
+          `[jobs] lab-order expiry failed: ${err instanceof Error ? err.name : typeof err}`,
+        );
+      })
+      .finally(() => {
+        running = false;
+      });
+  };
+  run(); // catch up immediately after a restart, then on the interval
+  const timer = setInterval(run, config.jobs.labOrderExpirySweepIntervalSeconds * 1000);
+  timer.unref();
+  return () => clearInterval(timer);
 }

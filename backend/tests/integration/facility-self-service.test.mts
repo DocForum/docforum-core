@@ -142,6 +142,57 @@ describe('facility self-service profile (issue #319)', () => {
     expect((await prisma.facilityProfile.findUniqueOrThrow({ where: { id: facilityId } })).type).toBe('pharmacy');
   });
 
+  // Issue #522: optional, normalised E.164 contact phone, set/cleared via
+  // the same PATCH + If-Match path, returned on GET.
+  it('sets, normalises, clears and rejects an invalid contactPhone', async () => {
+    const before = await read();
+    const set = await patch({ contactPhone: '+234 801 234 5678' }, before.headers.etag);
+    expect(set.status).toBe(200);
+    expect(set.body.contactPhone).toBe('+2348012345678');
+
+    const invalid = await patch({ contactPhone: 'not-a-phone-number' }, set.headers.etag);
+    expect(invalid.status).toBe(400);
+
+    const cleared = await patch({ contactPhone: null }, set.headers.etag);
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.contactPhone).toBeNull();
+    expect((await read()).body.contactPhone).toBeNull();
+  });
+
+  // Issue #521: tri-state accessibility attributes. Unknown (the Prisma
+  // default) must read back as `null`, never collapse to `false`.
+  it('sets, reads and distinguishes unknown from false for accessibility attributes', async () => {
+    const initial = await read();
+    expect(initial.body.stepFreeAccess).toBeNull();
+    expect(initial.body.accessibleToilet).toBeNull();
+
+    const updated = await patch(
+      { stepFreeAccess: true, accessibleToilet: false, accessibleParking: null, hearingLoop: true },
+      initial.headers.etag,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      stepFreeAccess: true,
+      accessibleToilet: false,
+      accessibleParking: null,
+      hearingLoop: true,
+    });
+
+    const reread = await read();
+    expect(reread.body).toMatchObject({
+      stepFreeAccess: true,
+      accessibleToilet: false,
+      accessibleParking: null,
+      hearingLoop: true,
+    });
+
+    // Setting one flag back to null returns it to "unknown", distinct from
+    // the false it never was.
+    const unset = await patch({ hearingLoop: null }, reread.headers.etag);
+    expect(unset.body.hearingLoop).toBeNull();
+    expect(unset.body.accessibleToilet).toBe(false);
+  });
+
   it('is facility-only', async () => {
     const patient = await request(app)
       .post('/auth/signup')

@@ -220,7 +220,7 @@ describe('account deletion with clinical-record retention', () => {
     expect((await deleteAccount(alice, { password: '' })).status).toBe(400);
     const wrong = await deleteAccount(alice, { password: 'not-my-password' });
     expect(wrong.status).toBe(403);
-    expect(wrong.body).toEqual({ message: 'Password confirmation failed.', code: 'PASSWORD_CONFIRMATION_FAILED' });
+    expect(wrong.body).toEqual({ message: 'Password confirmation failed.', code: 'PASSWORD_CONFIRMATION_FAILED', requestId: expect.any(String) });
 
     const asDoctor = await request(app).delete('/patients/me').set('Authorization', `Bearer ${doctorToken}`).send({ password: PASSWORD });
     expect(asDoctor.status).toBe(403);

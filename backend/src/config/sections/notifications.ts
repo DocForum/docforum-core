@@ -19,9 +19,6 @@ export const notifications = {
     webhookSecret: process.env.TWILIO_WEBHOOK_SECRET,
     dailyCap: Math.max(1, Number(process.env.SMS_DAILY_CAP ?? 5)),
   },
-  openapi: {
-    expose: bool(process.env.EXPOSE_OPENAPI, process.env.NODE_ENV !== 'production'),
-  },
 } as const;
 
 export function normalizedPhone(value: string): string {

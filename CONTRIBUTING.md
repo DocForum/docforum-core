@@ -76,13 +76,35 @@ what depends on what, and what's deliberately not yet scoped (and why).
 - Keep doc edits to your own lines: new lines go in `docs.d/`, and don't
   rewrite other people's paragraphs. See `AGENTS.md` → "Shared docs".
 - Run `npm run typecheck && npm run test:all && npm run build` locally —
-  this is exactly what CI checks.
+  this is exactly what CI checks. `npm run check` (in `backend/`) runs most
+  of the individual gates CI runs before tests — backup-file, ADR and
+  section-numbering checks, Prisma client generation, i18n/error/notification
+  catalogue checks, `check:env`, the OpenAPI contract regeneration + drift
+  check, the access-matrix staleness check, typecheck, lint, the migration
+  drift check, and Prisma validate/format/module-boundary checks — in CI's
+  order, stopping at the first failure it hits and naming it. It leaves out
+  `npm run audit:prod` (hits the npm registry) and the test/coverage suites
+  (slow); run those separately. See `backend/scripts/check-fast.mjs`.
 - Run `npm run prisma:validate && npm run prisma:format:check` to verify
   the schema matches the migrations and is properly formatted. These checks
   are also run in CI (see `.github/workflows/ci.yml`).
 
 - Run `node scripts/check-module-boundaries.mjs` to verify no new module
   boundary violations are introduced. This check is also run in CI.
+- Dependabot (issue #541, `.github/dependabot.yml`) opens weekly grouped PRs
+  for each npm root and for GitHub Actions. Treat a Dependabot PR like any
+  other: it still needs a `changelog.d/` entry (or, if the bump is truly
+  changelog-noise, a one-line note in its PR description saying so counts as
+  the "documented exemption") before a maintainer merges it. A Dependabot PR
+  is a same-repo branch, not a fork PR, so `ci.yml` and `pr-malware-scan.yml`
+  both run on it automatically with no approval step; `pr-ci-auto-approve.yml`
+  only does anything on an actual fork PR, so there is nothing to approve by
+  hand either way. All GitHub Actions updates arrive in one PR, majors
+  included. Major npm versions are ignored, so plan those upgrades by hand.
+  In `backend/tools/lint/`, `typescript` majors are held back on purpose (see
+  `backend/tools/lint/eslint.config.mjs`);
+  don't manually merge around that ignore without updating the
+  TS-6-compatibility shim first.
 -
 - Docs: see [i18n contributor guide](src/i18n/README.md) for message catalogue
   layout, key naming (`errors.<CODE>`, `notifications.<name>.subject|body`),
@@ -113,6 +135,15 @@ and retention-hold registry entries (only when the module holds patient data),
 and a `docs.d/` fragment for the module's API rows. Generated placeholders
 compile under `npm run typecheck`; replace them as the module's first real
 routes and services land.
+
+## 3.2 Running and debugging the test suites
+
+`backend/tests/README.md` is the testing guide: which npm script runs the
+unit, integration, property and testnet suites, the Postgres port each
+integration file uses, how to run one file or one test, how to debug a
+failing integration test, how to clean up a stale embedded cluster, and how
+to use the factories in `tests/factories/`. Booking, referral, order and
+payment flows need integration tests, not only unit tests (`AGENTS.md`).
 
 ## 4. Opening the PR
 

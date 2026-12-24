@@ -1,8 +1,12 @@
+import { once } from 'node:events';
 import type { Request, Response } from 'express';
 import * as auditService from '../services';
 import { getMyPatientProfile } from '../../patients/services';
 import { HttpError } from '../../../http-error';
+import { logger as rootLogger } from '../../../logger';
+import { auditActor } from '../../../middleware/request-id';
 import {
+  auditEventsCsvQuerySchema,
   listAuditEventsQuerySchema,
   patientAccessLogQuerySchema,
   accessLogByEntityQuerySchema,
@@ -13,6 +17,36 @@ export async function listAuditEvents(req: Request, res: Response) {
   const query = listAuditEventsQuerySchema.parse(req.query);
   const page = await auditService.listAuditEvents(query);
   res.status(200).json(page);
+}
+
+/** Admin CSV export of the audit trail (issue #512). Streamed in keyset
+ * pages with backpressure; headers go out only after the query validates. */
+export async function exportAuditEventsCsv(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const filters = auditEventsCsvQuerySchema.parse(req.query);
+  const chunks = auditService.auditEventsCsvChunks(filters);
+  const dated = new Date().toISOString().slice(0, 10);
+
+  res.status(200);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="audit-events-${dated}.csv"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  try {
+    for await (const chunk of chunks) {
+      if (res.destroyed) break;
+      if (!res.write(chunk)) await once(res, 'drain');
+    }
+    // Record after streaming so the export's own event is not in its CSV.
+    await auditService.recordAuditCsvExport(auditActor(req), filters);
+    res.end();
+  } catch (err) {
+    // Headers are already sent, so the JSON error envelope is impossible.
+    // Abort the connection: a truncated export must not look complete.
+    (req.log ?? rootLogger).error({ err }, 'Audit events CSV export failed mid-stream');
+    res.destroy();
+  }
 }
 
 // --- PHI read-access logging (Phase 8, issue #45) ---------------------------

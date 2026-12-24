@@ -48,14 +48,16 @@ export async function resolveThreadContext(userId: string, consultationId: strin
 
 /**
  * Issue #61's closing rule: no new messages once the configured number of
- * days has passed since the consultation was closed. `Consultation.createdAt`
- * is that moment — the row is created when the visit is closed — used as the
- * completion anchor until `Appointment.completedAt` exists.
+ * days has passed since the consultation was closed. Issue #494: the anchor
+ * is `Appointment.completedAt` when present (it is set exactly once, atomically
+ * with the status transition to `completed`); for a row completed before that
+ * column existed it is null, so this falls back to `Consultation.createdAt`
+ * (the row is created when the visit is closed) — the old behaviour, applied
+ * only to old rows.
  */
-export function assertThreadOpen(consultation: { createdAt: Date }): void {
-  const closesAt = new Date(
-    consultation.createdAt.getTime() + config.consultations.threadCloseAfterDays * 24 * 60 * 60 * 1000,
-  );
+export function assertThreadOpen(consultation: { createdAt: Date; appointment?: { completedAt: Date | null } }): void {
+  const anchor = consultation.appointment?.completedAt ?? consultation.createdAt;
+  const closesAt = new Date(anchor.getTime() + config.consultations.threadCloseAfterDays * 24 * 60 * 60 * 1000);
   if (Date.now() > closesAt.getTime()) {
     throw new HttpError('CONSULTATION_THREAD_CLOSED', 'This consultation thread is closed for new messages.');
   }

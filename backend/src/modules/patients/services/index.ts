@@ -9,7 +9,9 @@ import * as patientsRepo from '../repositories';
 import { ChunkWriter, EXPORT_SCHEMA_VERSION, ExportSectionError, writeExportBundle } from './export-bundle';
 import { listExportSections, type PatientExportSection } from './export-registry';
 import type { PatientExport, PatientExportStatus } from '@prisma/client';
+import * as auditService from '../../audit/services';
 import * as authService from '../../auth/services';
+import { getObjectStorage } from '../../../utils/object-storage';
 
 // The registry is part of this module's service surface: other modules
 // import `PatientExportSection`/`paginate` from here to build their section,
@@ -80,6 +82,9 @@ export interface PatientExportView {
   generatedAt: Date | null;
   expiresAt: Date | null;
   sizeBytes: number | null;
+  /** Issue #370: lowercase hex SHA-256 of the bundle, or null when unknown
+   * (an export generated before checksums existed). */
+  sha256: string | null;
   failure: { code: string; section: string | null } | null;
   downloadUrl: string | null;
 }
@@ -104,6 +109,7 @@ function toView(record: PatientExport, now = new Date()): PatientExportView {
     generatedAt: record.generatedAt,
     expiresAt: record.expiresAt,
     sizeBytes: status === 'ready' ? record.sizeBytes : null,
+    sha256: status === 'ready' ? record.sha256 : null,
     failure: record.failureCode ? { code: record.failureCode, section: record.failedSection } : null,
     downloadUrl: status === 'ready' ? `/patients/me/export/${record.id}/download` : null,
   };
@@ -146,9 +152,34 @@ export async function getMyExport(userId: string, exportId: string): Promise<Pat
 export interface ExportDownload {
   filename: string;
   sizeBytes: number;
-  /** Yields the stored chunks in order, one database read per chunk. Throws
-   * if the artifact disappears mid-stream (cleanup raced the download). */
+  /** Issue #370: SHA-256 hex of the bytes served, or null for legacy exports. */
+  sha256: string | null;
+  /** Yields the stored artifact (object-storage bundle or fallback chunks in
+   * order). Throws if the artifact disappears before/during the read (cleanup
+   * raced the download). */
   chunks(): AsyncGenerator<string>;
+}
+
+export const EXPORT_CONTENT_TYPE = 'application/json';
+
+/** Server-generated private object key. If an attempt is requeued, the next
+ * claim gets a new attempt number and therefore a new key (issue #514). */
+export function exportObjectKey(exportId: string, attempt: number): string {
+  return `patient-exports/${exportId}/${attempt}.json`;
+}
+
+function usesObjectStorage(): boolean {
+  return config.objectStorage.driver !== 'none';
+}
+
+async function deleteStoredExportObject(key: string, context: string): Promise<void> {
+  try {
+    await getObjectStorage().deleteObject(key);
+  } catch (err) {
+    logger.error(
+      `[jobs] ${context}: failed to delete export object (${err instanceof Error ? err.name : typeof err})`,
+    );
+  }
 }
 
 export async function openMyExportDownload(userId: string, exportId: string): Promise<ExportDownload> {
@@ -157,15 +188,25 @@ export async function openMyExportDownload(userId: string, exportId: string): Pr
   if (status === 'expired') {
     throw new HttpError('EXPORT_EXPIRED', 'This export has expired. Request a new one.');
   }
-  if (status !== 'ready' || record.chunkCount === null || record.sizeBytes === null) {
+  const hasObject = record.bundleObjectKey !== null;
+  if (status !== 'ready' || record.sizeBytes === null || (!hasObject && record.chunkCount === null)) {
     throw new HttpError('EXPORT_NOT_READY', `This export is '${status}', not ready to download.`);
   }
-  const { attempt, chunkCount } = record;
+  const { attempt, chunkCount, bundleObjectKey } = record;
   return {
     filename: `docforum-export-${record.id}.json`,
     sizeBytes: record.sizeBytes,
+    sha256: record.sha256,
     async *chunks() {
-      for (let seq = 0; seq < chunkCount; seq += 1) {
+      if (bundleObjectKey) {
+        const object = await getObjectStorage().getObject(bundleObjectKey);
+        if (!object) throw new Error('EXPORT_ARTIFACT_MISSING');
+        yield object.body.toString('utf8');
+        return;
+      }
+      // Existing in-flight exports created before issue #514 (and the
+      // driver `none` preview fallback) keep using Postgres chunks.
+      for (let seq = 0; seq < (chunkCount ?? 0); seq += 1) {
         const chunk = await patientsRepo.findExportChunk(record.id, attempt, seq);
         if (!chunk) throw new Error('EXPORT_ARTIFACT_MISSING');
         yield chunk.data;
@@ -189,8 +230,22 @@ async function generateClaimedExport(
   sections: PatientExportSection[],
 ): Promise<PatientExportStatus> {
   const { id: exportId, attempt } = record;
+  const useObjectStorage = usesObjectStorage();
+  const objectKey = useObjectStorage ? exportObjectKey(exportId, attempt) : null;
+  const objectChunks: string[] = [];
+  let objectWritten = false;
   const writer = new ChunkWriter(
-    { writeChunk: (seq, data) => patientsRepo.createExportChunk(exportId, attempt, seq, data).then(() => undefined) },
+    useObjectStorage
+      ? {
+          // Object storage upload takes the complete bundle buffer; chunks
+          // are collected here and written once generation succeeds.
+          writeChunk: async (_seq, data) => {
+            objectChunks.push(data);
+          },
+        }
+      : {
+          writeChunk: (seq, data) => patientsRepo.createExportChunk(exportId, attempt, seq, data).then(() => undefined),
+        },
     config.patientExport.chunkBytes,
   );
   const generatedAt = new Date();
@@ -211,6 +266,14 @@ async function generateClaimedExport(
       pageSize: config.patientExport.pageSize,
       writer,
     }));
+    if (objectKey) {
+      await getObjectStorage().putObject({
+        key: objectKey,
+        body: Buffer.from(objectChunks.join(''), 'utf8'),
+        contentType: EXPORT_CONTENT_TYPE,
+      });
+      objectWritten = true;
+    }
   } catch (err) {
     const section = err instanceof ExportSectionError ? err.section : null;
     // Log the error *type* only — a driver or section error message can
@@ -221,6 +284,9 @@ async function generateClaimedExport(
         cause instanceof Error ? cause.name : typeof cause
       }`,
     );
+    if (objectKey && objectWritten) {
+      await deleteStoredExportObject(objectKey, `patient export ${exportId} failed attempt ${attempt}`);
+    }
     await patientsRepo.deleteExportChunks(exportId, attempt);
     await patientsRepo.markExportFailed(exportId, attempt, {
       failureCode: section ? 'SECTION_FAILED' : 'GENERATION_FAILED',
@@ -233,11 +299,17 @@ async function generateClaimedExport(
     generatedAt,
     expiresAt: new Date(generatedAt.getTime() + exportTtlMs()),
     sizeBytes: writer.totalBytes,
-    chunkCount: writer.chunkCount,
+    sha256: writer.sha256,
+    chunkCount: useObjectStorage ? null : writer.chunkCount,
+    bundleObjectKey: objectKey,
+    bundleContentType: useObjectStorage ? EXPORT_CONTENT_TYPE : null,
   });
   if (!published) {
     // Our claim was superseded (presumed dead and requeued). The newer
     // attempt owns the export; drop what we wrote.
+    if (objectKey) {
+      await deleteStoredExportObject(objectKey, `patient export ${exportId} superseded attempt ${attempt}`);
+    }
     await patientsRepo.deleteExportChunks(exportId, attempt);
     return 'processing';
   }
@@ -271,9 +343,15 @@ export async function recoverStaleExports(now = new Date()): Promise<{ requeued:
     if (job.attempt >= config.patientExport.maxAttempts) {
       if (await patientsRepo.markExportFailed(job.id, job.attempt, { failureCode: 'GENERATION_TIMEOUT', failedSection: null })) {
         failed += 1;
+        if (usesObjectStorage()) {
+          await deleteStoredExportObject(exportObjectKey(job.id, job.attempt), `stale export ${job.id} attempt ${job.attempt}`);
+        }
       }
     } else if (await patientsRepo.requeueStaleExport(job.id, job.attempt)) {
       requeued += 1;
+      if (usesObjectStorage()) {
+        await deleteStoredExportObject(exportObjectKey(job.id, job.attempt), `stale export ${job.id} attempt ${job.attempt}`);
+      }
     }
   }
   return { requeued, failed };
@@ -301,7 +379,12 @@ export async function expireExports(now = new Date()): Promise<{ expired: number
     if (ids.length === 0) break;
     let progressed = 0;
     for (const id of ids) {
-      if (await patientsRepo.expireExport(id, now)) progressed += 1;
+      const artifact = await patientsRepo.expireExport(id, now);
+      if (!artifact) continue;
+      progressed += 1;
+      if (artifact.bundleObjectKey) {
+        await deleteStoredExportObject(artifact.bundleObjectKey, `expired export ${id}`);
+      }
     }
     expired += progressed;
     if (ids.length < 100 || progressed === 0) break;
@@ -397,6 +480,10 @@ export function registerRetentionHold(hold: RetentionHold): void {
   retentionHolds.set(hold.name, hold);
 }
 
+export function unregisterRetentionHold(name: string): void {
+  retentionHolds.delete(name);
+}
+
 export function listRetentionHolds(): RetentionHold[] {
   return [...retentionHolds.values()];
 }
@@ -472,6 +559,10 @@ export interface DependentView {
   guardianSince: Date;
 }
 
+export interface DependentVersionedView extends DependentView {
+  version: number;
+}
+
 function isActive(guardianship: { revokedAt: Date | null; dependentProfile: PatientProfile }, now: Date): boolean {
   const dob = guardianship.dependentProfile.dateOfBirth;
   // A dependent always has a DOB (DB CHECK); treat a missing one as inactive
@@ -486,6 +577,16 @@ function toDependentView(guardianship: { createdAt: Date; dependentProfile: Pati
     fullName: profile.fullName,
     dateOfBirth: profile.dateOfBirth!,
     guardianSince: guardianship.createdAt,
+  };
+}
+
+function toDependentVersionedView(guardianship: {
+  createdAt: Date;
+  dependentProfile: PatientProfile;
+}): DependentVersionedView {
+  return {
+    ...toDependentView(guardianship),
+    version: guardianship.dependentProfile.version,
   };
 }
 
@@ -521,10 +622,139 @@ export async function createMyDependent(
 
 /** The caller's dependents they can currently act for: not revoked and still
  * under the age of majority. Never anyone else's. */
-export async function listMyDependents(guardianUserId: string, now = new Date()): Promise<DependentView[]> {
+export async function listMyDependents(guardianUserId: string, now = new Date()): Promise<DependentVersionedView[]> {
   await getMyPatientProfile(guardianUserId); // 404 for a deleted account (issue #41), like every patient route
   const guardianships = await patientsRepo.findUnrevokedGuardianshipsForGuardian(guardianUserId);
-  return guardianships.filter((g) => isActive(g, now)).map(toDependentView);
+  return guardianships.filter((g) => isActive(g, now)).map(toDependentVersionedView);
+}
+
+/** Resolves an active guardianship for a dependent profile owned by `guardianUserId`. */
+async function requireActiveGuardianship(guardianUserId: string, patientProfileId: string, now: Date) {
+  await getMyPatientProfile(guardianUserId);
+  const guardianship = await patientsRepo.findGuardianship(guardianUserId, patientProfileId);
+  if (!guardianship) throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+  if (!isActive(guardianship, now)) {
+    throw new HttpError(
+      'GUARDIANSHIP_INACTIVE',
+      'Your guardianship of this patient has ended, so you can no longer act for them.',
+    );
+  }
+  return guardianship;
+}
+
+/**
+ * Updates a dependent's name and/or date of birth under If-Match optimistic
+ * concurrency (issue #498). Refuses ended guardianships and refuses a DOB
+ * that would make the dependent already of age (never silently ends the
+ * guardianship). Records an AuditEvent in the same transaction without old
+ * or new field values in metadata.
+ */
+export async function updateMyDependent(
+  actor: auditService.AuditActor,
+  patientProfileId: string,
+  version: number,
+  input: { fullName?: string; dateOfBirth?: Date },
+  now = new Date(),
+): Promise<DependentVersionedView> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const guardianship = await requireActiveGuardianship(actor.userId, patientProfileId, now);
+
+  if (input.dateOfBirth !== undefined) {
+    if (input.dateOfBirth.getTime() > now.getTime()) {
+      throw new HttpError('INVALID_DATE_OF_BIRTH', 'dateOfBirth cannot be in the future.');
+    }
+    if (!isMinor(input.dateOfBirth, config.patients.ageOfMajorityYears, now)) {
+      throw new HttpError(
+        'DEPENDENT_NOT_A_MINOR',
+        `A dependent must be under ${config.patients.ageOfMajorityYears}. An adult needs their own account.`,
+      );
+    }
+  }
+
+  const fieldsChanged = Object.entries(input)
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key)
+    .sort()
+    .join(',');
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const profile = await patientsRepo.updateDependentProfile(tx, patientProfileId, version, input);
+    if (!profile) return null;
+
+    await auditService.record(tx, actor, {
+      entityType: 'PatientProfile',
+      entityId: profile.id,
+      action: 'dependent.updated',
+      fromState: String(version),
+      toState: String(profile.version),
+      metadata: { fieldsChanged },
+    });
+    return profile;
+  });
+
+  if (!updated) throw versionConflict();
+  return toDependentVersionedView({ createdAt: guardianship.createdAt, dependentProfile: updated });
+}
+
+/**
+ * Deletes an empty dependent profile and its guardianship in one transaction
+ * when no retention hold reports records (issue #499). A RESTRICT FK refusal
+ * during the delete surfaces as the same 409 DEPENDENT_HAS_RECORDS.
+ */
+export async function deleteMyDependent(
+  actor: auditService.AuditActor,
+  patientProfileId: string,
+  now = new Date(),
+): Promise<void> {
+  if (!actor.userId) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const guardianship = await requireActiveGuardianship(actor.userId, patientProfileId, now);
+
+  const holds = listRetentionHolds();
+  if (holds.length === 0) {
+    throw new Error('No retention holds registered — refusing to delete dependent.');
+  }
+
+  const held = await Promise.all(holds.map((hold) => hold.holds(patientProfileId)));
+  if (held.some(Boolean)) {
+    throw new HttpError(
+      'DEPENDENT_HAS_RECORDS',
+      'This dependent cannot be removed because records already exist for them.',
+    );
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const removedGuardianship = await patientsRepo.deleteGuardianship(
+        tx,
+        guardianship.id,
+        actor.userId!,
+        patientProfileId,
+      );
+      if (!removedGuardianship) {
+        throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+      }
+      const removedProfile = await patientsRepo.deleteDependentProfile(tx, patientProfileId);
+      if (!removedProfile) {
+        throw new HttpError('PATIENT_PROFILE_NOT_FOUND', 'Patient profile not found.');
+      }
+      await auditService.record(tx, actor, {
+        entityType: 'PatientProfile',
+        entityId: patientProfileId,
+        action: 'dependent.deleted',
+        fromState: 'active',
+        toState: 'deleted',
+        metadata: { guardianshipId: guardianship.id },
+      });
+    });
+  } catch (err) {
+    if (isForeignKeyRefusal(err)) {
+      throw new HttpError(
+        'DEPENDENT_HAS_RECORDS',
+        'This dependent cannot be removed because records already exist for them.',
+      );
+    }
+    throw err;
+  }
 }
 
 /**

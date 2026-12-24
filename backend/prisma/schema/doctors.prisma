@@ -7,14 +7,25 @@ enum VerificationStatus {
 }
 
 model DoctorProfile {
-  id                 String             @id @default(uuid())
-  version            Int                @default(1)
-  userId             String             @unique
-  fullName           String
-  verificationStatus VerificationStatus @default(pending)
-  timeZone           String // IANA time zone identifier, e.g. "Europe/London", "America/New_York"
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  id                   String             @id @default(uuid())
+  version              Int                @default(1)
+  userId               String             @unique
+  fullName             String
+  verificationStatus   VerificationStatus @default(pending)
+  timeZone             String // IANA time zone identifier, e.g. "Europe/London", "America/New_York"
+  // Issue #495: when false, the doctor is hidden from GET /doctors, direct
+  // booking of their open slots is refused with a coded 409, and they are
+  // excluded from specialty-only referral routing. Existing appointments,
+  // explicit (named-doctor) referrals and follow-up bookings are unaffected
+  // — see doctors/services assertAcceptingNewBookings and
+  // docs.d/495-doctor-pause-new-bookings.md.
+  acceptingNewBookings Boolean            @default(true)
+  // Issue #496: BCP 47 primary language subtags (lowercase, deduped on
+  // write), e.g. ["en", "fr", "yo"]. An empty array means "unknown", not "no
+  // languages" — GET /doctors?language= never matches it.
+  languages            String[]           @default([])
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
   user                      User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
   specialties               DoctorSpecialty[]
@@ -37,6 +48,9 @@ model DoctorProfile {
   // Trigram index for doctor search (similarity() in doctors/repositories);
   // created by migration 20261021090000_doctor_discovery_trigram_search.
   @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "DoctorProfile_fullName_trgm_idx")
+  // Issue #496: GIN index backing `GET /doctors?language=` (array-contains
+  // filter in doctors/repositories).
+  @@index([languages], type: Gin, map: "DoctorProfile_languages_gin_idx")
 }
 
 model DoctorCalendarFeed {
@@ -48,10 +62,11 @@ model DoctorCalendarFeed {
 }
 
 model Specialty {
-  id        String  @id @default(uuid())
-  name      String  @unique
-  slug      String  @unique
-  isRetired Boolean @default(false)
+  id           String  @id @default(uuid())
+  name         String  @unique
+  slug         String  @unique
+  translations Json?
+  isRetired    Boolean @default(false)
 
   doctors         DoctorSpecialty[]
   waitlistEntries WaitlistEntry[]
@@ -72,12 +87,13 @@ model Specialty {
 // ranked by the strongest mapped specialty they hold, which is why the
 // service orders by weight before id (see doctors/repositories).
 model Symptom {
-  id        String   @id @default(uuid())
-  name      String   @unique
-  slug      String   @unique
-  isRetired Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(uuid())
+  name         String   @unique
+  slug         String   @unique
+  translations Json?
+  isRetired    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   specialties SymptomSpecialty[]
 

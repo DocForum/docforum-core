@@ -93,6 +93,12 @@ export async function postMessage(req: Request, res: Response) {
   res.status(201).json(message);
 }
 
+export async function getAttachmentQuota(req: Request, res: Response) {
+  if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
+  const quota = await consultationsService.getAttachmentQuota(req.user.id);
+  res.status(200).json(quota);
+}
+
 export async function attachmentDownloadUrl(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const baseUrl = `${req.protocol}://${req.get('host') ?? 'localhost'}`;

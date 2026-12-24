@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # The default checkout for workflow_run is `main`, never the PR.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false

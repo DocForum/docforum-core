@@ -33,6 +33,20 @@ export function createReferral(db: DbClient, data: CreateReferralData) {
  * work, so it must stop steering where future referrals land. Doctors
  * with no rows are simply absent from the result (load = 0).
  */
+
+/**
+ * Issue #365: serialise specialty-only routing per specialty for the rest of
+ * the transaction. Without it, concurrent referrals into the same specialty
+ * all read the same load counts and pick the same least-loaded doctor, piling
+ * work onto one specialist. A transaction-scoped advisory lock is released on
+ * commit/rollback, so it cannot leak. `hashtextextended` maps the specialty id
+ * to a stable bigint lock key.
+ */
+export function lockRoutingForSpecialty(db: DbClient, specialtyId: string) {
+  // Cast the void return to text: Prisma cannot deserialize `void`.
+  return db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${specialtyId}, 0))::text AS lock`;
+}
+
 export function countActiveReferralsByTargetDoctor(db: DbClient, targetDoctorIds: string[]) {
   return db.referral.groupBy({
     by: ['targetDoctorId'],
@@ -104,6 +118,20 @@ export function expireStalePendingReferrals(db: DbClient, cutoff: Date, now: Dat
 }
 
 /**
+ * Issue #506: count and oldest `updatedAt` of pending referrals whose last
+ * state change is older than `cutoff`. Uses `updatedAt` for the same reason
+ * the expiry sweep does: a referral returned to `pending` starts a fresh
+ * waiting period. One aggregate query; no row identifiers leave the module.
+ */
+export function findStalePendingReferralStats(db: DbClient, cutoff: Date) {
+  return db.referral.aggregate({
+    where: { status: 'pending', updatedAt: { lt: cutoff } },
+    _count: { _all: true },
+    _min: { updatedAt: true },
+  });
+}
+
+/**
  * Issue #534: pending referrals within the reminder window of their TTL
  * deadline that have not been reminded yet. `reminderCutoff` is
  * `now - (pendingTtlDays - expiryReminderDays)` — the same shape as the
@@ -157,9 +185,12 @@ export function listReferralsForPatient(patientProfileId: string) {
   });
 }
 
-export function listReferralsCreatedBy(referringDoctorId: string) {
+export function listReferralsCreatedBy(referringDoctorId: string, statuses?: ReferralStatus[]) {
   return prisma.referral.findMany({
-    where: { referringDoctorId },
+    where: {
+      referringDoctorId,
+      ...(statuses ? { status: { in: statuses } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
   });
 }

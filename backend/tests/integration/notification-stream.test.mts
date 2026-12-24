@@ -266,4 +266,33 @@ describe('GET /notifications/stream', () => {
     await waitForCount(users.alice.id, 0);
     expect(stream.notificationHub.publish(users.alice.id, { data: 'after-close' })).toBe(0);
   });
+
+  it('SSE stream has no Content-Encoding header (never compressed)', async () => {
+    const res = await connect(users.alice.token);
+    expect(res.headers['content-encoding']).toBeUndefined();
+    res.close();
+  });
+
+  /** One plain GET that resolves with the response headers once the body is drained. */
+  function getHeaders(pathname: string, headers: http.OutgoingHttpHeaders): Promise<http.IncomingHttpHeaders> {
+    return new Promise((resolve, reject) => {
+      const req = http.get(`${baseUrl}${pathname}`, { headers }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.headers));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+    });
+  }
+
+  it('compresses a response above the threshold when the client accepts gzip', async () => {
+    // The OpenAPI document (~80 KB) is well above the 1 KB default threshold.
+    const headers = await getHeaders('/openapi.json', { 'Accept-Encoding': 'gzip' });
+    expect(headers['content-encoding']).toBe('gzip');
+  });
+
+  it('leaves a response below the threshold uncompressed when the client accepts gzip', async () => {
+    const headers = await getHeaders('/health', { 'Accept-Encoding': 'gzip' });
+    expect(headers['content-encoding']).toBeUndefined();
+  });
 });

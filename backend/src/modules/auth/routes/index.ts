@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, authenticateMfaEnrollmentOrAccess, requireRole } from '../../../middleware/auth';
 import { requireAllowedOrigin } from '../../../middleware/csrf';
+import { requireIfMatch } from '../../../middleware/optimistic-concurrency';
 import { apiRateLimit } from '../../../middleware/rate-limit';
 import * as authController from '../controllers';
 
@@ -11,6 +12,9 @@ authRouter.post('/signup', authController.signup);
 // issued by `POST /admin/invites` in the users module).
 authRouter.post('/signup-with-invite', authController.signupWithInvite);
 authRouter.post('/login', authController.login);
+// Phase 8, issue #509 — public password rules, built from the validator's
+// own constants.
+authRouter.get('/password-policy', authController.getPasswordPolicy);
 
 // Phase 8, issue #36 — TOTP two-factor authentication.
 // `/verify` is the second login step (the half-token is its credential).
@@ -21,6 +25,12 @@ authRouter.post('/2fa/setup', authenticateMfaEnrollmentOrAccess, authController.
 authRouter.post('/2fa/enable', authenticateMfaEnrollmentOrAccess, authController.enableTwoFactor);
 authRouter.post('/2fa/verify', authController.verifyTwoFactor);
 authRouter.get('/2fa/status', authenticate, authController.twoFactorStatus);
+// Phase 8, issue #508 — replace recovery codes with a fresh set; only a
+// current TOTP code is accepted (never a recovery code). Rate-limited like
+// the other authenticated write routes (CodeQL js/missing-rate-limiting):
+// each call verifies a TOTP code, so an unthrottled caller could brute-force
+// codes or use it as a CPU amplifier.
+authRouter.post('/2fa/recovery-codes', apiRateLimit, authenticate, authController.regenerateTwoFactorRecoveryCodes);
 authRouter.post('/2fa/disable', authenticate, authController.disableTwoFactor);
 
 // Phase 8, issue #34 — email verification.
@@ -30,6 +40,11 @@ authRouter.post('/verify-email/resend', authenticate, authController.resendVerif
 // Phase 8, issue #271 — change account email.
 authRouter.post('/change-email/request', authenticate, authController.requestEmailChange);
 authRouter.post('/change-email/confirm', authController.confirmEmailChange);
+
+// Phase 6, issue #450 — the caller's phone number. GET returns the strong
+// ETag that PATCH must send back in If-Match.
+authRouter.get('/phone', apiRateLimit, authenticate, authController.getPhone);
+authRouter.patch('/phone', apiRateLimit, authenticate, requireIfMatch, authController.updatePhone);
 
 // Phase 8, issue #35 — admin escape hatch for a lock a legitimate user is
 // stuck behind (a documented script would do too, but an endpoint is easier
@@ -54,6 +69,12 @@ authRouter.post('/password-reset/confirm', authController.confirmPasswordReset);
 // successful call also burns a bcrypt comparison via the re-auth step, so an
 // unthrottled caller could otherwise use it as a CPU amplifier.
 authRouter.post('/password', apiRateLimit, authenticate, authController.changePassword);
+
+// Phase 9, issue #468 — let a signed-in user change their preferred language
+// (`en`/`fr`, taken from the i18n module's list). Authenticated: it is always
+// the caller's own preference. Rate-limited like the other authenticated write
+// routes (CodeQL js/missing-rate-limiting).
+authRouter.patch('/me/locale', apiRateLimit, authenticate, authController.updateLocale);
 
 // Session management (Phase 8 #38). Note the ordering: `DELETE /sessions`
 // (revoke all others) is registered before `DELETE /sessions/:id` — Express
