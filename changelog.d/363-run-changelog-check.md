@@ -1,0 +1,1 @@
+Issue #363: PRs are now checked for a valid `changelog.d/` entry. The script landed in #590, but no workflow ran it; `.github/workflows/changelog-fragment.yml` does. PRs labelled `no-changelog` and Dependabot PRs are skipped. `actions/cache` in `ci.yml` is now pinned to a commit like the other actions.

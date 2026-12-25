@@ -19,8 +19,9 @@ A new file per PR never collides with anyone else's.
 A `Changelog fragment` CI job checks that a PR adds a valid
 `changelog.d/*.md` file: the filename must match
 `<issue-number>-<short-slug>.md`, and the entry must not start with `- ` or a
-date. For a docs-only or CI-only PR that legitimately needs no entry, add the
-`no-changelog` label to the PR.
+date. For a docs-only or CI-only PR that legitimately needs no entry, a
+maintainer can add the `no-changelog` label. Fold PRs need it too. Dependabot
+PRs are skipped.
 
 For example:
 
