@@ -16,7 +16,6 @@ import { HttpError } from '../../../http-error';
 import type { Prisma, ReferralStatus, ReferralDeclineReason } from '@prisma/client';
 import * as referralsRepo from '../repositories';
 import * as notificationsService from '../../notifications/services';
-import { publish } from '../../../events';
 import * as appointmentsService from '../../appointments/services';
 import * as auditService from '../../audit/services';
 import * as doctorsService from '../../doctors/services';

@@ -5,7 +5,7 @@ import { getParam } from '../../../request-params';
 import * as notificationsService from '../services';
 import { notificationPayloadSchemas } from '../services';
 import { getNotificationRecipient, verifyAccessToken } from '../../auth/services';
-import { notificationHub, tokenExpiredFrame } from '../services/stream';
+import { formatSseEvent, notificationHub, tokenExpiredFrame } from '../services/stream';
 
 // Issue #548: one value or a comma-separated list of `NotificationType`
 // keys. Unknown values are a 400 (validated against notificationPayloadSchemas,

@@ -214,6 +214,8 @@ export async function issuePrescription(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
+      // Issue #444: notify the patient (corrections included) in the same transaction.
+      await publish(tx, 'order.issued', { orderType: 'prescription', orderId: order.id, patientUserId });
       return { ...order, paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
@@ -267,6 +269,8 @@ export async function issueLabOrder(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
+      // Issue #444: notify the patient (corrections included) in the same transaction.
+      await publish(tx, 'order.issued', { orderType: 'lab_order', orderId: order.id, patientUserId });
       return { ...order, notes: decryptField(order.notes), paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
