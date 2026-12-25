@@ -57,8 +57,8 @@ export function findExportForPatient(exportId: string, patientProfileId: string)
   return prisma.patientExport.findFirst({ where: { id: exportId, patientProfileId } });
 }
 
-export function findPatientProfileOwner(patientProfileId: string) {
-  return prisma.patientProfile.findUnique({ where: { id: patientProfileId }, select: { id: true, userId: true } });
+export function findPatientProfileOwner(patientProfileId: string, db: DbClient = prisma) {
+  return db.patientProfile.findUnique({ where: { id: patientProfileId }, select: { id: true, userId: true } });
 }
 
 export function findOldestPendingExportIds(limit: number) {

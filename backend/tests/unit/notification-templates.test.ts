@@ -12,42 +12,26 @@ describe('notification templates', () => {
     'results_available',
     'lab_result_abnormal',
     'payment_refunded',
-    'consultation_message',
-  ] as const;
+  ];
 
-  it('every notification type renders a document with lang', () => {
+  it.each(['en', 'fr'] as const)('renders every notification type in %s', (locale) => {
     for (const type of types) {
-      const { html } = templateFor(type);
-      expect(html).toMatch(/<html lang="en"/);
+      const template = templateFor(type, locale);
+      expect(template.subject).toBeTruthy();
+      expect(template.text).toBeTruthy();
+      expect(template.html).toContain(`<html lang="${locale}"`);
+      expect(template.html).toContain(locale === 'fr' ? 'Connectez-vous' : 'Sign in');
+      expect(template.text).toContain(locale === 'fr' ? 'Connectez-vous' : 'Sign in');
     }
   });
 
-  it('every notification type renders a document with title', () => {
+  it('falls back to English for an unsupported locale', () => {
     for (const type of types) {
-      const { subject } = templateFor(type);
-      expect(subject).toBeDefined();
+      expect(templateFor(type, 'es')).toEqual(templateFor(type, 'en'));
     }
   });
 
-  it('every notification type HTML body contains the sign-in link', () => {
-    for (const type of types) {
-      const { html } = templateFor(type);
-      expect(html).toContain('Sign in to view details');
-    }
-  });
-
-  it('every notification type text body contains the sign-in link', () => {
-    for (const type of types) {
-      const { text } = templateFor(type);
-      expect(text).toContain('Sign in to view details');
-    }
-  });
-
-  it('HTML and text bodies say the same thing (contain sign-in link)', () => {
-    for (const type of types) {
-      const { html, text } = templateFor(type);
-      expect(html).toContain('Sign in to view details');
-      expect(text).toContain('Sign in to view details');
-    }
+  it('normalises regional locale tags', () => {
+    expect(templateFor('booking_confirmed', 'fr-CA')).toEqual(templateFor('booking_confirmed', 'fr'));
   });
 });

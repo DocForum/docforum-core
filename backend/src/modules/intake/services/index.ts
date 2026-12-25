@@ -45,6 +45,12 @@ export async function findLatestIntakeForReferral(
   return { symptoms: record.symptoms, freeTextNotes: decryptField(record.freeTextNotes) ?? null };
 }
 
+/** Retention hold (issue #502, docs/adr/0010): intake forms are clinical
+ * records, so a patient who has any is never purged after account deletion. */
+export function hasIntakeFormsForPatient(patientProfileId: string): Promise<boolean> {
+  return intakeRepo.patientHasIntakeForms(patientProfileId);
+}
+
 export const intakeExportSection: PatientExportSection = {
   name: 'intake',
   version: 1,

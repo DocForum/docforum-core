@@ -52,6 +52,7 @@ const TITLES: Record<ErrorModule, string> = {
   flags: 'Feature flags',
   metrics: 'Metrics',
   'lab-tests': 'Lab tests',
+  events: 'Events and outbox',
 };
 
 // Markdown table cell: escape backslashes first, then the column separator.

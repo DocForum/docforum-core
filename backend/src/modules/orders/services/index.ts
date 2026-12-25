@@ -538,3 +538,4 @@ export function hasOrdersForPatient(patientProfileId: string): Promise<boolean> 
 }
 
 export { openDisputeCounts } from './admin';
+export { getLabResultNotificationTargets } from './lab-results';

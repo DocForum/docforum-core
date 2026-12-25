@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Issue #362: supersede older runs for the same PR branch, never cancel main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   backend:
     name: Backend (typecheck + test + build)
@@ -22,6 +27,14 @@ jobs:
           cache-dependency-path: |
             backend/package-lock.json
             backend/tools/lint/package-lock.json
+
+      - name: Cache embedded Postgres npm download
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-embedded-postgres-${{ hashFiles('backend/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-embedded-postgres-
 
       - run: npm ci
 
@@ -159,9 +172,9 @@ jobs:
       run:
         working-directory: packages/api-client
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm

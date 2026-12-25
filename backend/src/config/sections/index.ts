@@ -23,6 +23,7 @@ export * from './loginThrottle';
 export * from './notificationFanout';
 export * from './notificationRetention';
 export * from './objectStorage';
+export * from './openapi';
 export { notifications } from './notifications';
 export * from './orders';
 export * from './outbox';

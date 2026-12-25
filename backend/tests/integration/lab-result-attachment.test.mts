@@ -69,7 +69,10 @@ describe('lab result attachment (issue #16)', () => {
   const tokens = {} as Record<'patient' | 'otherPatient' | 'doctor' | 'otherDoctor' | 'facility' | 'otherFacility' | 'admin', string>;
   let facilityProfileId: string;
   let patientProfileId: string;
+  let patientUserId: string;
   let labOrderId: string;
+  let jobs: typeof import('../../src/jobs/outbox-events.js');
+  let unregisterHandlers: () => void;
 
   beforeAll(async () => {
     await pg.initialise();
@@ -90,6 +93,9 @@ describe('lab result attachment (issue #16)', () => {
     const { createApp } = await import('../../src/app.js');
     app = createApp();
     prisma = (await import('../../src/db/prisma-client.js')).prisma;
+    jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    unregisterHandlers = registerDomainEventHandlers();
     const { signAccessToken } = await import('../../src/modules/auth/services/tokens.js');
     const storage = await import('../../src/utils/object-storage.js');
     objects = (storage.getObjectStorage() as InstanceType<typeof storage.MemoryObjectStorage>).objects;
@@ -103,6 +109,7 @@ describe('lab result attachment (issue #16)', () => {
 
     const patient = await user('patient', 'patient');
     tokens.patient = patient.token;
+    patientUserId = patient.id;
     patientProfileId = (await prisma.patientProfile.create({ data: { userId: patient.id, fullName: 'Lab Result Patient' } })).id;
     const otherPatient = await user('other-patient', 'patient');
     tokens.otherPatient = otherPatient.token;
@@ -130,6 +137,7 @@ describe('lab result attachment (issue #16)', () => {
   });
 
   afterAll(async () => {
+    unregisterHandlers?.();
     await prisma?.$disconnect();
     await pg.stop();
   });
@@ -139,6 +147,20 @@ describe('lab result attachment (issue #16)', () => {
     if (token) req.set('Authorization', `Bearer ${token}`);
     return req.send(body);
   };
+
+  const attachWithAbnormality = (orderId: string, abnormality: string) =>
+    request(app)
+      .post(`/orders/lab-orders/${orderId}/result`)
+      .set('Authorization', `Bearer ${tokens.facility}`)
+      .set('Content-Type', 'application/pdf')
+      .query({ abnormality })
+      .send(PDF);
+
+  async function dispatchPending() {
+    while ((await jobs.dispatchOutboxOnce()).claimed > 0) {
+      // Drain until nothing is claimable.
+    }
+  }
 
   const download = (orderId: string, token: string | null) => {
     const req = request(app).get(`/orders/lab-orders/${orderId}/result`).buffer(true).parse(binary);
@@ -228,6 +250,49 @@ describe('lab result attachment (issue #16)', () => {
       expect(res.body.code).toBe('LAB_ORDER_SUPERSEDED');
       expect((await attach(correction.id, tokens.facility, PDF)).status).toBe(201);
     });
+  });
+
+  describe('result notifications (issue #445)', () => {
+    async function attachFresh(abnormality: 'normal' | 'abnormal' | 'critical') {
+      const order = await createOrderFixture(prisma as never, {
+        patientProfileId, facilityProfileId, kind: 'lab_order', amountStroops: 10_000_000n, tag: `lab-results-notify-${abnormality}-${runId}-${Math.random().toString(36).slice(2)}`,
+      });
+      const doctorUserId = (await prisma.doctorProfile.findUniqueOrThrow({ where: { id: order.doctorProfileId } })).userId;
+      const res = await attachWithAbnormality(order.id, abnormality);
+      expect(res.status).toBe(201);
+      await dispatchPending();
+      return { order, doctorUserId, resultId: res.body.id as string };
+    }
+
+    const notificationsFor = (userId: string, type: string, orderId: string) =>
+      prisma.notification.count({
+        where: { userId, type, payload: { path: ['labOrderId'], equals: orderId } },
+      });
+
+    it('notifies the patient and the ordering doctor for a normal result', async () => {
+      const { order, doctorUserId } = await attachFresh('normal');
+      expect(await notificationsFor(patientUserId, 'results_available', order.id)).toBe(1);
+      expect(await notificationsFor(doctorUserId, 'results_available', order.id)).toBe(1);
+      expect(await notificationsFor(doctorUserId, 'lab_result_abnormal', order.id)).toBe(0);
+    });
+
+    it.each(['abnormal', 'critical'] as const)(
+      'notifies the patient and alerts the doctor once for a %s result',
+      async (abnormality) => {
+        const { order, doctorUserId, resultId } = await attachFresh(abnormality);
+        expect(await notificationsFor(patientUserId, 'results_available', order.id)).toBe(1);
+        expect(await notificationsFor(doctorUserId, 'results_available', order.id)).toBe(0);
+        const alerts = await prisma.notification.findMany({
+          where: {
+            userId: doctorUserId,
+            type: 'lab_result_abnormal',
+            payload: { path: ['labResultId'], equals: resultId },
+          },
+        });
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]?.payload).toMatchObject({ labResultId: resultId, severity: abnormality });
+      },
+    );
   });
 
   describe('reading', () => {

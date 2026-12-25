@@ -1,4 +1,4 @@
-import { positiveNumber } from '../helpers';
+import { positiveInteger, positiveNumber } from '../helpers';
 
 // Referral expiry (Phase 3, issue #8). A referral still `pending` this
 // long after it was created — or after it last returned to `pending` —
@@ -16,4 +16,8 @@ export const referrals = {
   // change is older than this many days. Must stay below pendingTtlDays so
   // the overview surfaces a referral before the expiry sweep hides it.
   pendingStaleDays: positiveNumber(process.env.REFERRAL_PENDING_STALE_DAYS, 5),
+  // Issue #501 (PRD §8.2.3): how many referral-origin no-shows it takes to
+  // expire a referral. Two is a deliberately boring v1 default, not a tuned
+  // threshold. A value of 1 means the first no-show expires the referral.
+  noShowExpiryThreshold: positiveInteger(process.env.REFERRAL_NO_SHOW_EXPIRY_THRESHOLD, 2),
 } as const;

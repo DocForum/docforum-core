@@ -1,6 +1,6 @@
-import { Prisma } from '@prisma/client';
 import { prisma, runWithRlsContext } from '../../../db/prisma-client';
-import type { PatientProfile } from '@prisma/client';
+import { isForeignKeyRefusal } from '../../../db/prisma-errors';
+import type { PatientProfile, Prisma } from '@prisma/client';
 import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
 import { versionConflict } from '../../../middleware/optimistic-concurrency';
@@ -400,8 +400,11 @@ export async function getPatientProfileById(id: string) {
 }
 
 /** Non-throwing userId lookup by patientProfileId — for cross-module calls. */
-export function getPatientUserIdByProfileId(patientProfileId: string): Promise<string | null> {
-  return patientsRepo.findPatientProfileOwner(patientProfileId).then((row) => row?.userId ?? null);
+export function getPatientUserIdByProfileId(
+  patientProfileId: string,
+  db: typeof prisma | Prisma.TransactionClient = prisma,
+): Promise<string | null> {
+  return patientsRepo.findPatientProfileOwner(patientProfileId, db).then((row) => row?.userId ?? null);
 }
 
 /** Non-throwing patient profile lookup by userId — for cross-module calls. */
@@ -488,20 +491,7 @@ export function listRetentionHolds(): RetentionHold[] {
   return [...retentionHolds.values()];
 }
 
-/**
- * True when a delete was refused by a foreign key that still references the
- * row. Postgres reports `ON DELETE RESTRICT` as SQLSTATE 23001
- * (restrict_violation), which Prisma surfaces as an *unknown* request error
- * rather than P2003 (P2003 is 23503, what NO ACTION raises) — so both shapes
- * are checked.
- */
-export function isForeignKeyRefusal(err: unknown): boolean {
-  if (err instanceof Prisma.PrismaClientKnownRequestError) return err.code === 'P2003';
-  if (err instanceof Prisma.PrismaClientUnknownRequestError) {
-    return /\b23001\b|violates RESTRICT setting of foreign key constraint/.test(err.message);
-  }
-  return false;
-}
+export { isForeignKeyRefusal };
 
 export interface PurgeResult {
   purged: number;

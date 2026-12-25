@@ -5,17 +5,24 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { errorHandler, PRISMA_CLIENT_ERRORS } from '../../src/middleware/error-handler';
-import { ERROR_CATALOGUE } from '../../src/error-catalogue';
+import { ERROR_CATALOGUE, type ErrorCode } from '../../src/error-catalogue';
 import { HttpError } from '../../src/http-error';
+import fr from '../../src/i18n/messages/fr.json';
 import { ZodError } from 'zod';
 
 function run(err: unknown, headers: Record<string, string> = {}) {
   const log = { warn: vi.fn(), error: vi.fn() };
-  const req = { headers, log, requestId: 'test-request-id-001' } as unknown as Request;
-  const res = { status: vi.fn(), json: vi.fn() };
+  const req = { headers, log, requestId: REQUEST_ID } as unknown as Request;
+  const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn() };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
-  return { status: res.status.mock.calls[0]?.[0], body: res.json.mock.calls[0]?.[0], log };
+  return {
+    status: res.status.mock.calls[0]?.[0],
+    body: res.json.mock.calls[0]?.[0],
+    log,
+    contentLanguage: res.setHeader.mock.calls.find(([name]) => name === 'Content-Language')?.[1],
+    varyCalls: res.vary.mock.calls.map(([field]) => field),
+  };
 }
 
 const REQUEST_ID = 'test-request-id-001';
@@ -27,7 +34,7 @@ function prismaError(code: string, meta: Record<string, unknown>) {
   );
 }
 
-const LEAKS = /Referral|fkey|targetSpecialtyId|prisma|constraint|table|P20\d\d/i;
+const LEAKS = /Referral|fkey|targetSpecialtyId|prisma|constraint|table|P20\d\d|23001|RESTRICT|deadlock/i;
 
 describe('errorHandler Prisma mapping', () => {
   it.each([
@@ -79,11 +86,62 @@ describe('errorHandler Prisma mapping', () => {
     expect(JSON.stringify(body)).not.toContain('secret internal detail');
   });
 
-  it('still answers 500 for an unknown Prisma request error', () => {
-    const err = new Prisma.PrismaClientUnknownRequestError('violates RESTRICT setting of foreign key constraint "x"', { clientVersion: 'test' });
-    const { status, body } = run(err);
-    expect(status).toBe(500);
+  it.each([
+    [
+      'SQLSTATE 23001',
+      'PostgresError { code: "23001", message: "update or delete on table \\"User\\" violates RESTRICT setting of foreign key constraint \\"PatientProfile_userId_fkey\\"" }',
+    ],
+    [
+      'RESTRICT wording without code',
+      'Invalid `prisma.user.delete()` invocation: violates RESTRICT setting of foreign key constraint "PatientProfile_userId_fkey"',
+    ],
+  ])('maps unknown Prisma request error carrying %s to 422 INVALID_REFERENCE without leaking internals', (_label, message) => {
+    const err = new Prisma.PrismaClientUnknownRequestError(message, { clientVersion: 'test' });
+    const { status, body, log } = run(err);
+    expect(status).toBe(422);
+    expect(body).toEqual({
+      code: PRISMA_CLIENT_ERRORS.P2003.code,
+      message: PRISMA_CLIENT_ERRORS.P2003.message,
+      requestId: REQUEST_ID,
+    });
+    expect(Object.keys(body).sort()).toEqual(['code', 'message', 'requestId']);
     expect(JSON.stringify(body)).not.toMatch(LEAKS);
+    expect(log.warn).toHaveBeenCalledWith({ err }, PRISMA_CLIENT_ERRORS.P2003.log);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('still answers 500 for other unknown Prisma request errors', () => {
+    const err = new Prisma.PrismaClientUnknownRequestError(
+      'PostgresError { code: "40P01", message: "deadlock detected on relation \\"Referral\\"" }',
+      { clientVersion: 'test' },
+    );
+    const { status, body, log } = run(err);
+    expect(status).toBe(500);
+    expect(body).toEqual({ code: 'INTERNAL', message: 'Internal server error.', requestId: REQUEST_ID });
+    expect(JSON.stringify(body)).not.toMatch(LEAKS);
+    expect(log.error).toHaveBeenCalledWith({ err }, 'Unhandled error');
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  // Issue #467: the response names the language it actually answered in, so a
+  // client (or a cache) can tell a translation from the English fallback.
+  describe('Content-Language and Vary', () => {
+    it('names the translated language and varies on Accept-Language', () => {
+      const { contentLanguage, varyCalls } = run(prismaError('P2002', {}), { 'accept-language': 'fr' });
+      expect(contentLanguage).toBe('fr');
+      expect(varyCalls).toContain('Accept-Language');
+    });
+
+    it('says en for a code with no translation even when fr was requested', () => {
+      const frCatalogue = fr as Record<string, string>;
+      const untranslated = (Object.keys(ERROR_CATALOGUE) as ErrorCode[]).find(
+        (code) => !(`errors.${code}` in frCatalogue),
+      );
+      expect(untranslated).toBeDefined();
+      const { body, contentLanguage } = run(new HttpError(untranslated!), { 'accept-language': 'fr' });
+      expect(body.code).toBe(untranslated);
+      expect(contentLanguage).toBe('en');
+    });
   });
 });
 
@@ -127,7 +185,7 @@ describe('errorHandler requestId (issue #551)', () => {
   it('is null when the request has no requestId (defensive — request-id middleware always sets one)', () => {
     const log = { warn: vi.fn(), error: vi.fn() };
     const req = { headers: {}, log } as unknown as Request;
-    const res = { status: vi.fn(), json: vi.fn() };
+    const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn() };
     res.status.mockReturnValue(res);
     errorHandler(new Error('boom'), req, res as unknown as Response, vi.fn());
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ requestId: null }));
