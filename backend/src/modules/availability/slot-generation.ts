@@ -1,4 +1,4 @@
-import { fromZonedTime } from 'date-fns-tz';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 
 export interface SlotGenerationInput {
   doctorProfileId: string;
@@ -72,6 +72,24 @@ function resolveWindowMinutes(input: SlotGenerationInput): { startMinute: number
 }
 
 /**
+ * The instant a doctor's wall clock shows `localDateTime`.
+ *
+ * On a spring-forward day some local times never happen: in London on
+ * 2027-03-28 the clock goes from 00:59 to 02:00. `fromZonedTime` moves such a
+ * time back by the size of the jump (01:00 becomes 00:00), which can empty a
+ * window or open it before the doctor starts. A skipped time means the moment
+ * the clock jumps instead, so a window only covers local times it asked for.
+ */
+function instantOfLocalTime(localDateTime: string, timeZone: string): number {
+  const wallClock = (instant: number) => formatInTimeZone(instant, timeZone, "yyyy-MM-dd'T'HH:mm:ss");
+  let instant = fromZonedTime(localDateTime, timeZone).getTime();
+  // Only a skipped time reads back as earlier than what was asked for. Step to
+  // the jump; every zone changes its clock on a whole minute.
+  while (Number.isFinite(instant) && wallClock(instant) < localDateTime) instant += 60_000;
+  return instant;
+}
+
+/**
  * Pure slot construction, shared by the service and property tests.
  *
  * Remainder behavior (issue #288):
@@ -80,9 +98,10 @@ function resolveWindowMinutes(input: SlotGenerationInput): { startMinute: number
  * `slotLengthMinutes` slot is omitted (loop condition `start + stepMs <= rangeEnd`).
  *
  * The window is worked out in minutes after local midnight (issue #492), then
- * each end is converted from the doctor's wall clock to an instant with
- * `fromZonedTime`, so a DST change inside the window shortens or lengthens it
- * in real time exactly as it did for whole hours (issue #54).
+ * each end is converted from the doctor's wall clock to an instant, so a DST
+ * change inside the window shortens or lengthens it in real time exactly as it
+ * did for whole hours (issue #54). A window that a spring-forward change skips
+ * entirely has no slots.
  */
 export function buildSlotRanges(
   input: SlotGenerationInput,
@@ -103,9 +122,9 @@ export function buildSlotRanges(
   // over to 00:00 on the next day, as `endHour: 24` always has.
   const localDateTime = (minuteOfDay: number) =>
     new Date(dateStart.getTime() + minuteOfDay * 60 * 1_000).toISOString().slice(0, 19);
-  const rangeStart = fromZonedTime(localDateTime(startMinute), timeZone).getTime();
-  const rangeEnd = fromZonedTime(localDateTime(endMinute), timeZone).getTime();
-  if (!Number.isFinite(rangeStart) || !Number.isFinite(rangeEnd) || rangeStart >= rangeEnd) {
+  const rangeStart = instantOfLocalTime(localDateTime(startMinute), timeZone);
+  const rangeEnd = instantOfLocalTime(localDateTime(endMinute), timeZone);
+  if (!Number.isFinite(rangeStart) || !Number.isFinite(rangeEnd) || rangeStart > rangeEnd) {
     throw new Error('date and timeZone must produce a valid slot range.');
   }
   const stepMs = slotLengthMinutes * 60 * 1_000;

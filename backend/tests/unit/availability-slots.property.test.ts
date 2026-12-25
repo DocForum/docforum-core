@@ -1,3 +1,4 @@
+import { formatInTimeZone } from 'date-fns-tz';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildSlotRanges } from '../../src/modules/availability/slot-generation';
@@ -88,6 +89,38 @@ describe('slot generation properties', () => {
         expect(byTime).toEqual(byHour);
       },
     ), { seed: seed + 4, numRuns });
+  });
+
+  it('never opens a slot outside the requested local window on a spring-forward day', () => {
+    fc.assert(fc.property(
+      startMinuteArb,
+      spanMinutesArb,
+      fc.integer({ min: 1, max: 60 }),
+      fc.constantFrom(
+        ['Europe/London', '2027-03-28'],
+        ['America/New_York', '2027-03-14'],
+        ['Africa/Cairo', '2027-04-29'],
+        ['Africa/Cairo', '2027-04-30'],
+        ['Australia/Lord_Howe', '2027-10-03'],
+      ),
+      (startMinute, span, slotLengthMinutes, [timeZone, date]) => {
+        const endMinute = Math.min(24 * 60, startMinute + span);
+        const slots = buildSlotRanges({
+          doctorProfileId: 'doctor-property-fixture',
+          date,
+          startTime: hhmm(startMinute),
+          endTime: hhmm(endMinute),
+          slotLengthMinutes,
+          timeZone,
+        });
+        for (const slot of slots) {
+          // The last minute a slot occupies, so an end on the jump or at midnight stays on `date`.
+          const lastMinute = new Date(slot.endTime.getTime() - 60_000);
+          expect(formatInTimeZone(slot.startTime, timeZone, 'yyyy-MM-dd HH:mm') >= `${date} ${hhmm(startMinute)}`).toBe(true);
+          expect(formatInTimeZone(lastMinute, timeZone, 'yyyy-MM-dd HH:mm') < `${date} ${hhmm(endMinute)}`).toBe(true);
+        }
+      },
+    ), { seed: seed + 5, numRuns });
   });
 
   it('rejects calendar dates that JavaScript would otherwise normalize', () => {
