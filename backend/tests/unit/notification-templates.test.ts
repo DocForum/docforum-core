@@ -12,6 +12,7 @@ describe('notification templates', () => {
     'results_available',
     'lab_result_abnormal',
     'payment_refunded',
+    'consultation_message',
   ];
 
   it.each(['en', 'fr'] as const)('renders every notification type in %s', (locale) => {

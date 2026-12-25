@@ -88,6 +88,8 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
   let patientProfileId: string;
   let doctorProfileId: string;
+  let patientUserId: string;
+  let doctorUserId: string;
   let consultationId: string;
   let followUpId: string;
   let secondConsultationId: string;
@@ -170,6 +172,7 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
     const patient = await user('patient', 'patient');
     tokens.patient = patient.token;
+    patientUserId = patient.id;
     patientProfileId = (
       await prisma.patientProfile.create({ data: { userId: patient.id, fullName: 'Thread Patient' } })
     ).id;
@@ -180,6 +183,7 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
     const doctor = await user('doctor', 'doctor');
     tokens.doctor = doctor.token;
+    doctorUserId = doctor.id;
     doctorProfileId = (
       await prisma.doctorProfile.create({
         data: {
@@ -707,6 +711,40 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
       expect(expiredBooking.status).toBe(409);
       expect(expiredBooking.body.code).toBe('FOLLOW_UP_EXPIRED');
     });
+  });
+
+  it('notifies the other thread participant and creates no dead-letter row (issue #446)', async () => {
+    const sent = await request(app)
+      .post(`/consultations/${consultationId}/messages`)
+      .set(auth(tokens.patient))
+      .send({ body: 'Any update?' });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    const messageId = sent.body.id as string;
+
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        const result = await jobs.dispatchOutboxOnce(100);
+        if (result.claimed === 0) break;
+      }
+    } finally {
+      unregister();
+    }
+
+    const notifications = await prisma.notification.findMany({ where: { type: 'consultation_message' } });
+    const matches = notifications.filter((n) => (n.payload as { messageId?: string }).messageId === messageId);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.userId).toBe(doctorUserId);
+    expect(matches[0]!.userId).not.toBe(patientUserId);
+    expect(matches[0]!.payload).toEqual({ consultationId, messageId });
+    expect(matches[0]!.sourceEventId).not.toBeNull();
+
+    const dead = await prisma.outboxEvent.findMany({
+      where: { type: 'consultation.message.created', status: 'dead' },
+    });
+    expect(dead).toHaveLength(0);
   });
 
   describe('#61 thread closing', () => {

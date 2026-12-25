@@ -3,12 +3,15 @@
 // This is the in-process part: a hub that holds open streams per user and
 // delivers events to them. Cross-instance delivery (issue #330) lives in
 // ./fanout.ts: every instance LISTENs on one Postgres channel and feeds the
-// events it receives into this hub. Persisted replay (Last-Event-ID resume
-// from the database) is still not built.
+// events it receives into this hub. Persisted replay from Last-Event-ID
+// (issue #448) lives in ./index.ts + the controller.
 import { HttpError } from '../../../http-error';
 
 /** Open streams one user may hold at once. Beyond this the stream returns 429. */
 export const MAX_STREAMS_PER_USER = 5;
+
+/** Issue #448: most notifications replayed on reconnect before sending `resync`. */
+export const SSE_REPLAY_LIMIT = 100;
 
 export interface StreamEvent {
   /** Event id sent in the `id:` field. Clients echo it back as `Last-Event-ID`. */

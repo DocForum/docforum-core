@@ -11,7 +11,8 @@ import * as pharmacyOrdersService from '../../pharmacy-orders/services';
 import { encryptField, decryptField } from '../../../utils/field-encryption';
 import * as ordersRepo from '../repositories';
 import type { Prisma } from '@prisma/client';
-import { paginate, type PatientExportSection, type ExportSubject } from '../../patients/services';
+import { paginate, type PatientExportSection, type ExportSubject, getPatientUserIdByProfileId } from '../../patients/services';
+import { publish } from '../../../events';
 import { formatOrderResponse } from '../../../utils/order-utils';
 import { duplicateDrugLabel, normaliseDrugName } from '../validation';
 
@@ -164,6 +165,8 @@ export async function issuePrescription(actor: auditService.AuditActor, input: {
   items: Array<{ medicationId?: string; drugName?: string; dosage: string; frequency: string; duration: string; quantity: number; unit: string }>;
 }) {
   const { consultation, appointment } = await consultationContext(actor, input.consultationId);
+  // Issue #444: null for a dependent profile with no login.
+  const patientUserId = await getPatientUserIdByProfileId(appointment.patientProfileId);
   let predecessor = null;
   if (input.supersedesPrescriptionId) {
     predecessor = await ordersRepo.findPrescriptionForCorrection(input.supersedesPrescriptionId);
@@ -211,6 +214,8 @@ export async function issuePrescription(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
+      // Issue #444: notify the patient (corrections included) in the same transaction.
+      await publish(tx, 'order.issued', { orderType: 'prescription', orderId: order.id, patientUserId });
       return { ...order, paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
@@ -224,6 +229,8 @@ export async function issueLabOrder(actor: auditService.AuditActor, input: {
   urgency: 'routine' | 'urgent'; notes?: string; supersedesLabOrderId?: string;
 }) {
   const { consultation, appointment } = await consultationContext(actor, input.consultationId);
+  // Issue #444: null for a dependent profile with no login.
+  const patientUserId = await getPatientUserIdByProfileId(appointment.patientProfileId);
   let predecessor = null;
   if (input.supersedesLabOrderId) {
     predecessor = await ordersRepo.findLabOrderForCorrection(input.supersedesLabOrderId);
@@ -262,6 +269,8 @@ export async function issueLabOrder(actor: auditService.AuditActor, input: {
           catalogItemCode: pricing.catalogItemCode,
         },
       });
+      // Issue #444: notify the patient (corrections included) in the same transaction.
+      await publish(tx, 'order.issued', { orderType: 'lab_order', orderId: order.id, patientUserId });
       return { ...order, notes: decryptField(order.notes), paymentIntent: withDecimalAmount(paymentIntent) };
     });
   } catch (error) {
