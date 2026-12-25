@@ -18,6 +18,10 @@ export const eventPayloadSchemas = {
 	'consultation.message.created': z
 		.object({ consultationId: uuid, messageId: uuid, senderUserId: uuid, recipientUserId: uuid.nullable() })
 		.strict(),
+	// Issue #442: the patient is told their referral was created. IDs only
+	// (notifications are not a PHI surface); `patientUserId` is null for a
+	// dependent profile with no login of its own.
+	'referral.created': z.object({ referralId: uuid, patientUserId: uuid.nullable() }).strict(),
 	// Issues #83/#84: the durable settlement trigger. `fulfilled` asks the
 	// payments worker to release the escrow; `rejected`/`expired` ask it to
 	// refund. Producers publish only when the order's own state machine says

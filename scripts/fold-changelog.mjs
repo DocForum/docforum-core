@@ -13,6 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { stripLegacyFormatting } from './changelog-fragment.mjs';
 
 const dryRun = process.argv.includes('--dry-run');
 const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -30,9 +31,7 @@ function addedOn(rel) {
 
 function toEntry(date, text) {
   // Tolerate fragments written in the old style ("- 2026-10-20 — ...").
-  const body = text.trim()
-    .replace(/^-\s+/, '')
-    .replace(/^\d{4}-\d{2}-\d{2}\s*[—-]+\s*/, '');
+  const body = stripLegacyFormatting(text);
   const [first, ...rest] = body.split('\n');
   // Continuation lines are indented so the whole entry stays one list item.
   return [`- ${date} — ${first}`, ...rest.map((line) => (line.trim() ? `  ${line}` : ''))]

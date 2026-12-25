@@ -19,6 +19,20 @@ export function registerDomainEventHandlers(): () => void {
 			);
 		}),
 
+		// Issue #442: notify the patient when a referral is created. A dependent
+		// profile has no login (`patientUserId` is null), so nobody is notified
+		// for it — the guardian sees the referral when acting for the dependent.
+		registerHandler('referral.created', async (event) => {
+			const payload = event.payload as { referralId: string; patientUserId: string | null };
+			if (!payload.patientUserId) return;
+			await notificationsService.notify(
+				payload.patientUserId,
+				'referral_created',
+				{ referralId: payload.referralId },
+				{ sourceEventId: event.id },
+			);
+		}),
+
 		// Issues #83/#84 — automatic escrow settlement. The producer published
 		// these inside the transaction that actually transitioned the order, so
 		// reaching this handler means the order really is fulfilled/rejected/
