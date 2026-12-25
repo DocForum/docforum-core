@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PR check (issue #363): fail when the PR adds no valid changelog.d fragment,
-// unless the PR carries the `no-changelog` label (the workflow skips this job
-// for that label). Fork-safe: only needs git and read-only checkout.
+// unless the PR carries the `no-changelog` label (changelog-fragment.yml skips
+// the job for that label). Fork-safe: only needs git and read-only checkout.
 //
 //   node scripts/check-changelog-fragment.mjs <base-ref>
 import { execFileSync } from 'node:child_process';
