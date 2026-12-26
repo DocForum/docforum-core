@@ -381,6 +381,25 @@ describe('HH:MM slot-generation windows (issue #492)', () => {
       ]);
     });
 
+    it.each([
+      // London jumps 01:00 GMT -> 02:00 BST at 01:00Z.
+      ['ends when the clock jumps', 'Europe/London', '2027-03-28', '00:00', '01:00', ['2027-03-28T00:00:00.000Z', '2027-03-28T00:30:00.000Z']],
+      ['ends inside the skipped hour', 'Europe/London', '2027-03-28', '00:00', '01:30', ['2027-03-28T00:00:00.000Z', '2027-03-28T00:30:00.000Z']],
+      ['starts at the skipped hour', 'Europe/London', '2027-03-28', '01:00', '03:00', ['2027-03-28T01:00:00.000Z', '2027-03-28T01:30:00.000Z']],
+      ['starts inside the skipped hour', 'Europe/London', '2027-03-28', '01:30', '02:30', ['2027-03-28T01:00:00.000Z']],
+      ['is the skipped hour', 'Europe/London', '2027-03-28', '01:00', '02:00', []],
+      ['lies inside the skipped hour', 'Europe/London', '2027-03-28', '01:15', '01:45', []],
+      // New York jumps 02:00 EST -> 03:00 EDT at 07:00Z.
+      ['ends when the clock jumps', 'America/New_York', '2027-03-14', '01:00', '02:00', ['2027-03-14T06:00:00.000Z', '2027-03-14T06:30:00.000Z']],
+      // Cairo skips midnight itself, so `24:00` the day before is a skipped time.
+      ['ends at a skipped midnight', 'Africa/Cairo', '2027-04-29', '23:00', '24:00', ['2027-04-29T21:00:00.000Z', '2027-04-29T21:30:00.000Z']],
+      // Lord Howe Island only moves by 30 minutes.
+      ['starts in a half-hour jump', 'Australia/Lord_Howe', '2027-10-03', '02:00', '03:00', ['2027-10-02T15:30:00.000Z']],
+    ])('handles a window that %s (%s, %s %s-%s)', (_name, timeZone, date, startTime, endTime, expected) => {
+      const slots = buildSlotRanges({ doctorProfileId: 'doc-test', date, startTime, endTime, slotLengthMinutes: 30, timeZone });
+      expect(slots.map((slot) => slot.startTime.toISOString())).toEqual(expected);
+    });
+
     it('lengthens a window that spans the fall-back hour (Europe/London, 2027-10-31)', () => {
       // Clocks go back 02:00 BST -> 01:00 GMT, so local 00:30-02:30 is three real hours.
       const slots = buildSlotRanges({
