@@ -70,6 +70,7 @@ function stripJpegMetadata(buffer: Buffer): Buffer {
     if (buffer[pos] !== 0xff) {
       // Malformed stream: keep the rest unchanged rather than corrupt it.
       chunks.push(buffer.subarray(pos));
+      pos = buffer.length;
       break;
     }
     const marker = buffer[pos + 1];
@@ -79,6 +80,7 @@ function stripJpegMetadata(buffer: Buffer): Buffer {
     // Markers with no length payload.
     if (marker === JPEG_SOS) {
       chunks.push(buffer.subarray(markerStart));
+      pos = buffer.length;
       break;
     }
     if (marker === JPEG_EOI || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
@@ -88,11 +90,13 @@ function stripJpegMetadata(buffer: Buffer): Buffer {
 
     if (pos + 2 > buffer.length) {
       chunks.push(buffer.subarray(markerStart));
+      pos = buffer.length;
       break;
     }
     const length = buffer.readUInt16BE(pos);
     if (length < 2 || pos + length > buffer.length) {
       chunks.push(buffer.subarray(markerStart));
+      pos = buffer.length;
       break;
     }
     const segmentEnd = pos + length;
@@ -104,6 +108,11 @@ function stripJpegMetadata(buffer: Buffer): Buffer {
     }
     pos = segmentEnd;
   }
+
+  // Keep a trailing byte that is too short to form another marker (for
+  // example the final 0xFF of `FF D8 FF`), so a truncated valid header still
+  // sniffs as the same type instead of losing bytes (issue #531).
+  if (pos < buffer.length) chunks.push(buffer.subarray(pos));
 
   return Buffer.concat(chunks);
 }
@@ -122,7 +131,10 @@ function stripPngMetadata(buffer: Buffer): Buffer {
     const length = buffer.readUInt32BE(pos);
     const end = pos + 12 + length;
     if (end > buffer.length) {
+      // Truncated chunk: keep the remaining bytes once and stop, so the tail
+      // is not appended twice (fuzz regression, issue #531).
       chunks.push(buffer.subarray(pos));
+      pos = buffer.length;
       break;
     }
     const type = buffer.subarray(pos + 4, pos + 8).toString('latin1');

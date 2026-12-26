@@ -109,6 +109,19 @@ export const ledgerCsvQuerySchema = z
     message: '`from` must not be after `to`.',
   });
 
+/** GET /payments/mine.csv (issue #527): the same filters as GET
+ * /payments/mine, minus pagination — the CSV streams every matching row. */
+export const myPaymentHistoryCsvQuerySchema = z
+  .object({
+    status: z.enum(['created', 'funding', 'escrowed', 'released', 'refunded', 'failed']).optional(),
+    from: isoDate.optional(),
+    to: inclusiveEndDate.optional(),
+  })
+  .strict()
+  .refine((query) => !query.from || !query.to || query.from <= query.to, {
+    message: '`from` must not be after `to`.',
+  });
+
 /** A ledger-summary range may span at most 24 UTC calendar months (issue #528). */
 export const MAX_LEDGER_SUMMARY_MONTHS = 24;
 

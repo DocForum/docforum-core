@@ -1,6 +1,7 @@
 import { prisma } from '../../../db/prisma-client';
 import { HttpError } from '../../../http-error';
 import { record, type AuditActor } from '../../audit/services';
+import * as ordersRepo from '../repositories';
 import type { DisputeStatus, DisputeOutcome } from '@prisma/client';
 
 // --- listDisputes (issue #311): keyset-paginated, status validated by Zod ---
@@ -119,4 +120,21 @@ export async function resolveDispute(
   });
 
   return result;
+}
+
+/**
+ * Issue #507: admin overview section for open order disputes. Counts
+ * `pending` disputes (the same status the admin dispute queue filters on)
+ * and returns the oldest one's age in seconds from `createdAt`. Counts and
+ * age only; no order or patient identifiers.
+ */
+export async function openDisputeCounts(
+  now: Date = new Date(),
+): Promise<{ count: number; oldestAgeSeconds: number | null }> {
+  const stats = await ordersRepo.findOpenDisputeStats();
+  const count = stats._count._all;
+  const oldest = stats._min.createdAt;
+  const oldestAgeSeconds =
+    count === 0 || !oldest ? null : Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1000));
+  return { count, oldestAgeSeconds };
 }

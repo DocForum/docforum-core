@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireRole, requireVerifiedEmail } from '../../../middleware/auth';
 import { requireIfMatch } from '../../../middleware/optimistic-concurrency';
+import { apiRateLimit } from '../../../middleware/rate-limit';
 import * as patientsController from '../controllers';
 
 export const patientsRouter = Router();
@@ -37,3 +38,5 @@ patientsRouter.post(
   patientsController.createDependent,
 );
 patientsRouter.get('/me/dependents', authenticate, requireRole('patient'), patientsController.listDependents);
+patientsRouter.patch('/me/dependents/:patientProfileId', apiRateLimit, authenticate, requireRole('patient'), requireIfMatch, patientsController.updateDependent);
+patientsRouter.delete('/me/dependents/:patientProfileId', apiRateLimit, authenticate, requireRole('patient'), patientsController.deleteDependent);

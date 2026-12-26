@@ -5,7 +5,7 @@
 // the app never start a timer. The state change is one conditional UPDATE in
 // the referrals module, so running more than one process is safe.
 import { config } from '../config';
-import { expireStaleReferrals } from '../modules/referrals/services';
+import { expireStaleReferrals, sendExpiryReminders } from '../modules/referrals/services';
 import { logger } from '../logger';
 
 export function startReferralExpiryJob(): () => void {
@@ -13,7 +13,18 @@ export function startReferralExpiryJob(): () => void {
   const run = () => {
     if (running) return;
     running = true;
-    void expireStaleReferrals()
+    // Reminders before expiry: a referral must get its one chance at a
+    // reminder while still pending, so this runs first in every cycle.
+    void sendExpiryReminders()
+      .then(({ reminded }) => {
+        if (reminded > 0) {
+          logger.info(`[jobs] referral expiry reminder: ${reminded} reminded`);
+        }
+      })
+      .catch((err) => {
+        logger.error(`[jobs] referral expiry reminder failed: ${err instanceof Error ? err.name : typeof err}`);
+      })
+      .then(() => expireStaleReferrals())
       .then(({ expired }) => {
         if (expired > 0) {
           // Count only — never ids or notes.

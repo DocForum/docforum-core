@@ -12,6 +12,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   NoSuchKey,
   PutObjectCommand,
   S3Client,
@@ -29,6 +30,9 @@ export interface ObjectStorage {
   /** Null when no object exists under `key`. */
   getObject(key: string): Promise<StoredObject | null>;
   deleteObject(key: string): Promise<void>;
+  /** Cheap reachability probe (issue #367): HEAD the bucket only. Never
+   * creates, lists or reads objects. Rejects when the bucket is unreachable. */
+  headBucket(): Promise<void>;
 }
 
 export class S3ObjectStorage implements ObjectStorage {
@@ -64,6 +68,10 @@ export class S3ObjectStorage implements ObjectStorage {
   async deleteObject(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
+
+  async headBucket(): Promise<void> {
+    await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+  }
 }
 
 /** Process-local store for tests (OBJECT_STORAGE_DRIVER=memory). The config
@@ -81,6 +89,32 @@ export class MemoryObjectStorage implements ObjectStorage {
 
   async deleteObject(key: string): Promise<void> {
     this.objects.delete(key);
+  }
+
+  async headBucket(): Promise<void> {
+    // Process-local store: always reachable.
+  }
+}
+
+/** Issue #367: readiness probe for object storage. `disabled` when no
+ * driver is configured, `reachable` after a cheap HEAD on the bucket,
+ * `unavailable` on any failure or timeout (never throws). */
+export async function probeObjectStorage(timeoutMs = 1_000): Promise<'disabled' | 'reachable' | 'unavailable'> {
+  if (config.objectStorage.driver === 'none') return 'disabled';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const storage = getObjectStorage();
+    await Promise.race([
+      storage.headBucket(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Object storage probe timed out.')), timeoutMs);
+      }),
+    ]);
+    return 'reachable';
+  } catch {
+    return 'unavailable';
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

@@ -15,6 +15,13 @@ export function findUserById(id: string, db: typeof prisma | Prisma.TransactionC
 
 // --- Refresh sessions (Phase 8 #38, #278) --------------------------------
 
+// A burst of concurrent logins for one account queues on the per-user
+// advisory lock, and the default 5s interactive-transaction timeout (plus
+// Prisma's 2s pool-wait limit) is too short for the queue to drain under
+// load — the limit is the same reason issue #365 raised it for routed
+// referrals.
+const SESSION_CAP_TX_OPTIONS = { timeout: 20_000, maxWait: 10_000 };
+
 /**
  * Creates a session and enforces the per-user active-session cap atomically
  * (Phase 8, issue #278).
@@ -62,7 +69,7 @@ export function createRefreshSession(input: {
     }
 
     return session;
-  });
+  }, SESSION_CAP_TX_OPTIONS);
 }
 
 export function findRefreshSessionById(id: string) {
@@ -145,6 +152,27 @@ export function createSelfServeUser(input: CreateSelfServeUserInput) {
   });
 }
 
+// --- Preferred language (Phase 9, issue #468) ----------------------------
+
+/**
+ * Sets the caller's preferred language, bumping `User.version` in the same
+ * write (the same shape as `PATCH /patients/me`).
+ *
+ * One conditional UPDATE, not a read-then-write, so two concurrent changes
+ * leave the row at one of the two values with a truthful version. Conditional
+ * on `deletedAt IS NULL`: a deleted account cannot pick a language. Returns
+ * the updated row, or null when the account is gone.
+ */
+export function updateUserLocale(userId: string, locale: string) {
+  return prisma.user
+    .updateManyAndReturn({
+      where: { id: userId, deletedAt: null },
+      data: { locale, version: { increment: 1 } },
+      select: { id: true, locale: true, version: true },
+    })
+    .then((rows) => rows[0] ?? null);
+}
+
 // --- Email verification (Phase 8, issue #34) -----------------------------
 // Only hashes are stored; see services/verification-tokens.ts.
 
@@ -193,6 +221,17 @@ export async function consumeVerificationToken(tokenId: string, consumedAt: Date
 
 export function markUserEmailVerified(userId: string, verifiedAt: Date) {
   return prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: verifiedAt, version: { increment: 1 } } });
+}
+
+/** Conditional phone write (issue #450). Compare-and-increment in one
+ * statement so two concurrent PATCHes cannot both succeed. */
+export function updateUserPhone(userId: string, version: number, phone: string | null) {
+  return prisma.user
+    .updateManyAndReturn({
+      where: { id: userId, version, deletedAt: null },
+      data: { phone, version: { increment: 1 } },
+    })
+    .then((rows) => rows[0] ?? null);
 }
 
 // --- Login throttling (Phase 8, issue #35) -------------------------------
@@ -434,15 +473,21 @@ export function claimTotpStep(userId: string, step: number): Promise<boolean> {
     .then((result) => result.count === 1);
 }
 
-export function replaceRecoveryCodes(userId: string, codeHashes: string[]) {
-  return prisma.$transaction(async (tx) => {
-    // Regenerating replaces the whole set: an old, remembered code must not
-    // keep working after a re-enrolment.
-    await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
-    await tx.twoFactorRecoveryCode.createMany({
-      data: codeHashes.map((codeHash) => ({ userId, codeHash })),
-    });
+export async function replaceRecoveryCodesInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  codeHashes: string[],
+): Promise<void> {
+  // Regenerating replaces the whole set: an old, remembered code must not
+  // keep working after a re-enrolment or regeneration.
+  await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
+  await tx.twoFactorRecoveryCode.createMany({
+    data: codeHashes.map((codeHash) => ({ userId, codeHash })),
   });
+}
+
+export function replaceRecoveryCodes(userId: string, codeHashes: string[]) {
+  return prisma.$transaction((tx) => replaceRecoveryCodesInTx(tx, userId, codeHashes));
 }
 
 /** Single-use: matched by (user, hash) and only while unused. Returns whether

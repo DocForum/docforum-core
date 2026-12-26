@@ -22,15 +22,15 @@ export async function createMyIntake(actor: auditService.AuditActor, input: Crea
 export async function listMyIntakes(userId: string) {
   const patient = await patientsService.getMyPatientProfile(userId);
   const records = await intakeRepo.findIntakesForPatient(patient.id);
-  for (const record of records) {
-    auditService.recordAccess({
+  auditService.recordAccessMany(
+    records.map((record) => ({
       accessedBy: userId,
       patientProfileId: patient.id,
       entityType: 'IntakeForm',
       entityId: record.id,
       route: 'GET /intake/mine',
-    });
-  }
+    })),
+  );
   return records.map((record) => ({ ...record, freeTextNotes: decryptField(record.freeTextNotes) ?? null }));
 }
 
@@ -43,6 +43,12 @@ export async function findLatestIntakeForReferral(
   const record = await intakeRepo.findLatestIntakeForPatient(db, patientProfileId);
   if (!record) return null;
   return { symptoms: record.symptoms, freeTextNotes: decryptField(record.freeTextNotes) ?? null };
+}
+
+/** Retention hold (issue #502, docs/adr/0010): intake forms are clinical
+ * records, so a patient who has any is never purged after account deletion. */
+export function hasIntakeFormsForPatient(patientProfileId: string): Promise<boolean> {
+  return intakeRepo.patientHasIntakeForms(patientProfileId);
 }
 
 export const intakeExportSection: PatientExportSection = {

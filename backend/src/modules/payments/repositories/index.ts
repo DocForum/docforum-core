@@ -188,6 +188,18 @@ export function findPaymentHistoryPage(
   });
 }
 
+/** Issue #527: the patient's own CSV download needs the facility name per
+ * row (unlike the facility ledger CSV, where the owner IS the facility),
+ * so this page carries that one extra join the JSON endpoint doesn't need. */
+export function findPatientPaymentHistoryPageWithFacility(patientProfileId: string, filter: PaymentHistoryFilter) {
+  return prisma.paymentIntent.findMany({
+    where: { ...paymentHistoryWhere(filter), patientProfileId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: filter.take,
+    include: { facility: { select: { name: true } } },
+  });
+}
+
 export type AdminIntentFilter = {
   status?: PaymentIntentStatus;
   assetCode?: string;
@@ -341,6 +353,31 @@ export function findStaleFundingClaims(olderThan: Date, take: number): Promise<P
     orderBy: [{ fundingStartedAt: 'asc' }, { id: 'asc' }],
     take,
   });
+}
+
+/** Single aggregate for the admin overview (issue #504): count and oldest
+ * `fundingStartedAt` of intents stuck in `funding` past the stale threshold.
+ * Uses `@@index([status, fundingStartedAt])` and loads no rows. */
+export async function aggregateStuckFundingIntents(olderThan: Date) {
+  const result = await prisma.paymentIntent.aggregate({
+    where: { status: 'funding', fundingStartedAt: { lt: olderThan } },
+    _count: { _all: true },
+    _min: { fundingStartedAt: true },
+  });
+  return { count: result._count._all, oldestStartedAt: result._min.fundingStartedAt };
+}
+
+/** Single aggregate for the admin overview (issue #504): count and oldest
+ * `preparedExpiresAt` of intents still in `awaiting_signature` past their
+ * prepared window. Uses `@@index([status, preparedExpiresAt])` and loads no
+ * rows. */
+export async function aggregateExpiredPreparedIntents(now: Date) {
+  const result = await prisma.paymentIntent.aggregate({
+    where: { status: 'awaiting_signature', preparedExpiresAt: { lte: now } },
+    _count: { _all: true },
+    _min: { preparedExpiresAt: true },
+  });
+  return { count: result._count._all, oldestExpiresAt: result._min.preparedExpiresAt };
 }
 
 /** `created -> awaiting_signature` (issue #80). Conditional, so two

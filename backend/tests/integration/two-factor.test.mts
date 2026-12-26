@@ -272,4 +272,135 @@ describe('issue #36: TOTP two-factor authentication', () => {
     expect(verified.status, JSON.stringify(verified.body)).toBe(200);
     expect(verified.body.user.role).toBe('admin');
   });
+
+  describe('POST /auth/2fa/recovery-codes (Phase 8, issue #508)', () => {
+    let regenEmail: string;
+    let regenToken: string;
+    let disabledToken: string;
+    let regenSecret: string;
+    let oldCodes: string[];
+    let newCodes: string[] = [];
+    let usedTotpCode = '';
+
+    beforeAll(async () => {
+      disabledToken = `disabled-regen-${runId}@example.com`;
+      const disabledSignup = await request(app)
+        .post('/auth/signup')
+        .send({ role: 'patient', email: disabledToken, password: PASSWORD, fullName: 'No Two Factor' });
+      expect(disabledSignup.status, JSON.stringify(disabledSignup.body)).toBe(200);
+      disabledToken = disabledSignup.body.accessToken;
+
+      regenEmail = `regen-${runId}@example.com`;
+      const signup = await request(app)
+        .post('/auth/signup')
+        .send({ role: 'patient', email: regenEmail, password: PASSWORD, fullName: 'Regenerate Codes' });
+      expect(signup.status, JSON.stringify(signup.body)).toBe(200);
+      const verificationToken = emailedTokens.get(regenEmail);
+      expect(verificationToken).toBeTruthy();
+      const verified = await request(app).post('/auth/verify-email').send({ token: verificationToken });
+      expect(verified.status).toBe(200);
+      regenToken = signup.body.accessToken;
+
+      const setup = await request(app).post('/auth/2fa/setup').set('Authorization', `Bearer ${regenToken}`);
+      expect(setup.status, JSON.stringify(setup.body)).toBe(200);
+      regenSecret = setup.body.secret;
+      const enable = await request(app)
+        .post('/auth/2fa/enable')
+        .set('Authorization', `Bearer ${regenToken}`)
+        .send({ code: generateTotp(regenSecret) });
+      expect(enable.status, JSON.stringify(enable.body)).toBe(200);
+      oldCodes = enable.body.recoveryCodes;
+      expect(oldCodes).toHaveLength(10);
+    });
+
+    it('requires auth and returns 409 when 2FA is not enabled', async () => {
+      const anon = await request(app).post('/auth/2fa/recovery-codes').send({ code: '123456' });
+      expect(anon.status).toBe(401);
+
+      const res = await request(app)
+        .post('/auth/2fa/recovery-codes')
+        .set('Authorization', `Bearer ${disabledToken}`)
+        .send({ code: '123456' });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('TWO_FACTOR_NOT_ENABLED');
+    });
+
+    it('rejects a wrong code and a recovery code without replacing the old set', async () => {
+      const wrong = await request(app)
+        .post('/auth/2fa/recovery-codes')
+        .set('Authorization', `Bearer ${regenToken}`)
+        .send({ code: '000000' });
+      expect(wrong.status).toBe(401);
+      expect(wrong.body.code).toBe('INVALID_TOTP_CODE');
+
+      // A stolen recovery code must not mint more recovery codes.
+      const withRecoveryCode = await request(app)
+        .post('/auth/2fa/recovery-codes')
+        .set('Authorization', `Bearer ${regenToken}`)
+        .send({ code: oldCodes[0] });
+      expect(withRecoveryCode.status).toBe(401);
+      expect(withRecoveryCode.body.code).toBe('INVALID_TOTP_CODE');
+
+      const status = await request(app).get('/auth/2fa/status').set('Authorization', `Bearer ${regenToken}`);
+      expect(status.body).toEqual({ enabled: true, unusedRecoveryCodes: 10 });
+    });
+
+    it('replaces all codes with a fresh set in one transaction and audits it', async () => {
+      await resetReplayGuard(prisma, regenEmail);
+      usedTotpCode = generateTotp(regenSecret);
+      const res = await request(app)
+        .post('/auth/2fa/recovery-codes')
+        .set('Authorization', `Bearer ${regenToken}`)
+        .send({ code: usedTotpCode });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      newCodes = res.body.recoveryCodes;
+      expect(newCodes).toHaveLength(10);
+      expect(new Set(newCodes).size).toBe(10);
+      for (const code of newCodes) expect(code).toMatch(/^[A-Z2-7]{5}-[A-Z2-7]{5}$/);
+      for (const code of newCodes) expect(oldCodes).not.toContain(code);
+
+      const stored = await prisma.twoFactorRecoveryCode.findMany({ where: { user: { email: regenEmail } } });
+      expect(stored).toHaveLength(10);
+      expect(stored.every((row) => row.usedAt === null)).toBe(true);
+      expect(stored.every((row) => /^[a-f0-9]{64}$/.test(row.codeHash))).toBe(true);
+
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: regenEmail } });
+      const auditEvents = await prisma.auditEvent.findMany({
+        where: { entityId: user.id, action: 'user.two_factor_recovery_codes_regenerated' },
+      });
+      expect(auditEvents).toHaveLength(1);
+      const metadataStr = JSON.stringify(auditEvents[0].metadata ?? {});
+      for (const code of [...oldCodes, ...newCodes]) expect(metadataStr).not.toContain(code);
+    });
+
+    it('rejects replay of the TOTP code used for regeneration', async () => {
+      const res = await request(app)
+        .post('/auth/2fa/recovery-codes')
+        .set('Authorization', `Bearer ${regenToken}`)
+        .send({ code: usedTotpCode });
+      expect(res.status).toBe(401);
+      expect(res.body.code).toBe('TOTP_CODE_REPLAYED');
+    });
+
+    it('makes old recovery codes stop working and new ones work', async () => {
+      const login = await request(app).post('/auth/login').send({ email: regenEmail, password: PASSWORD });
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      expect(login.body.mfaRequired).toBe(true);
+
+      const oldAttempt = await request(app)
+        .post('/auth/2fa/verify')
+        .send({ mfaToken: login.body.mfaToken, code: oldCodes[0] });
+      expect(oldAttempt.status).toBe(401);
+
+      const newLogin = await request(app).post('/auth/login').send({ email: regenEmail, password: PASSWORD });
+      const newAttempt = await request(app)
+        .post('/auth/2fa/verify')
+        .send({ mfaToken: newLogin.body.mfaToken, code: newCodes[0] });
+      expect(newAttempt.status, JSON.stringify(newAttempt.body)).toBe(200);
+      expect(newAttempt.body.accessToken).toBeTruthy();
+
+      const status = await request(app).get('/auth/2fa/status').set('Authorization', `Bearer ${regenToken}`);
+      expect(status.body).toEqual({ enabled: true, unusedRecoveryCodes: 9 });
+    });
+  });
 });

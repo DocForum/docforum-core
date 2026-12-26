@@ -23,14 +23,14 @@ import { resolveEscrowPayee } from './payout-privacy';
 import { getMyPatientProfile, getPatientUserIdByProfileId, findPatientProfileByUserId, paginate, type PatientExportSection } from '../../patients/services';
 import { findFacilityProfileByUserId, findFacilityProfileById, getFacilityNamesByIds } from '../../facilities/services';
 import { prisma } from '../../../db/prisma-client';
-import { parseStroopsAmount } from '../../../utils/stroops';
-import { formatSmallestUnit } from '../../../utils/csv';
+import { formatSmallestUnit, parseStroopsAmount } from '../../../utils/stroops';
 import * as auditService from '../../audit/services';
 import * as flagsService from '../../flags/services';
 import * as notificationsService from '../../notifications/services';
 import type { Prisma } from '@prisma/client';
 import { transitionPaymentIntentStatus } from './state-machine';
 import { facilityLedgerCsvChunks, type LedgerCsvFilters } from './ledger-csv';
+import { patientHistoryCsvChunks, type PatientHistoryCsvFilters } from './patient-history-csv';
 // Types are inferred from the prisma instance; use 'as' assertions where needed
 
 import {
@@ -404,11 +404,11 @@ export interface PaymentHistoryFilters {
   limit: number;
 }
 
-function encodePaymentCursor(payment: { createdAt: Date; id: string }): string {
+export function encodePaymentCursor(payment: { createdAt: Date; id: string }): string {
   return Buffer.from(`${payment.createdAt.toISOString()}|${payment.id}`, 'utf8').toString('base64url');
 }
 
-function decodePaymentCursor(cursor: string): { createdAt: Date; id: string } {
+export function decodePaymentCursor(cursor: string): { createdAt: Date; id: string } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const separator = raw.indexOf('|');
   const createdAt = new Date(raw.slice(0, separator));
@@ -433,6 +433,20 @@ function serializeAsset(code: string) {
   return { type: code === 'XLM' ? 'native' : 'issued', code };
 }
 
+/** Decimals for an asset code from the environment's allowlist, or undefined
+ * when the asset is no longer configured (never guess a scale). */
+function decimalsForAsset(assetCode: string): number | undefined {
+  return config.payments.assets.find((asset) => asset.code === assetCode)?.decimals;
+}
+
+/** Issue #368: exact decimal form of a smallest-unit amount for its asset, so
+ * clients do not have to scale it themselves. Null when the asset is not in
+ * this environment's allowlist. BigInt/string only — never Number. */
+export function amountDecimalForAsset(amount: bigint, assetCode: string): string | null {
+  const decimals = decimalsForAsset(assetCode);
+  return decimals === undefined ? null : formatSmallestUnit(amount, decimals);
+}
+
 function serializePayment(payment: PaymentIntent) {
   return {
     id: payment.id,
@@ -440,6 +454,7 @@ function serializePayment(payment: PaymentIntent) {
     orderId: payment.prescriptionId ?? payment.labOrderId,
     status: payment.status,
     amount: payment.amount.toString(),
+    amountDecimal: amountDecimalForAsset(payment.amount, payment.assetCode),
     assetCode: payment.assetCode,
     asset: serializeAsset(payment.assetCode),
     escrowId: payment.escrowId?.toString() ?? null,
@@ -484,12 +499,20 @@ export async function listFacilityPaymentLedger(userId: string, filters: Payment
     ...page,
     totals: [...totalsByAsset.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([code, byStatus]) => ({
-        asset: serializeAsset(code),
-        escrowed: (byStatus.get('escrowed') ?? 0n).toString(),
-        released: (byStatus.get('released') ?? 0n).toString(),
-        refunded: (byStatus.get('refunded') ?? 0n).toString(),
-      })),
+      .map(([code, byStatus]) => {
+        const escrowed = byStatus.get('escrowed') ?? 0n;
+        const released = byStatus.get('released') ?? 0n;
+        const refunded = byStatus.get('refunded') ?? 0n;
+        return {
+          asset: serializeAsset(code),
+          escrowed: escrowed.toString(),
+          escrowedDecimal: amountDecimalForAsset(escrowed, code),
+          released: released.toString(),
+          releasedDecimal: amountDecimalForAsset(released, code),
+          refunded: refunded.toString(),
+          refundedDecimal: amountDecimalForAsset(refunded, code),
+        };
+      }),
   };
 }
 
@@ -552,6 +575,14 @@ export async function summarizeFacilityPaymentLedger(
 export async function openFacilityLedgerCsv(userId: string, filters: LedgerCsvFilters): Promise<AsyncGenerator<string>> {
   const facilityId = await getOwnFacilityProfileId(userId);
   return facilityLedgerCsvChunks(facilityId, filters);
+}
+
+/** GET /payments/mine.csv (issue #527). Resolves the caller's own patient
+ * profile BEFORE returning, same ownership-first shape as the ledger CSV
+ * above, then hands back a lazy chunk stream. */
+export async function openMyPaymentHistoryCsv(userId: string, filters: PatientHistoryCsvFilters): Promise<AsyncGenerator<string>> {
+  const profile = await getMyPatientProfile(userId);
+  return patientHistoryCsvChunks(profile.id, filters);
 }
 
 /** Public, non-identifying references only: the escrow is on a public
@@ -1086,10 +1117,11 @@ export function refundEscrowForUnfulfilledOrder(input: {
  * platform's signing secrets never touch a PaymentIntent row and can't
  * appear here. BigInts are strings, matching the HTTP API. Version 2
  * (issue #79) renames `amountStroops` to `amount` and adds `assetCode`.
+ * Version 3 (issue #368) adds `amountDecimal`.
  */
 export const paymentsExportSection: PatientExportSection = {
   name: 'payments',
-  version: 2,
+  version: 3,
   pages(subject, pageSize) {
     return paginate(
       pageSize,
@@ -1103,6 +1135,7 @@ export const paymentsExportSection: PatientExportSection = {
           labOrderId: row.labOrderId,
           status: row.status,
           amount: row.amount.toString(),
+          amountDecimal: amountDecimalForAsset(row.amount, row.assetCode),
           assetCode: row.assetCode,
           facility: { id: row.facilityId, name: facilityNames.get(row.facilityId) ?? null },
           escrowId: row.escrowId?.toString() ?? null,
@@ -1162,6 +1195,31 @@ export interface StuckFundingReport {
  * Deliberately generous: a busy testnet RPC can take tens of seconds. */
 function staleFundingCutoff(now: Date): Date {
   return new Date(now.getTime() - config.payments.escrowFundingStaleAfterSeconds * 1000);
+}
+
+/** Count and oldest-item age for intents stuck in `funding` past
+ * `ESCROW_FUNDING_STALE_AFTER_SECONDS` (issue #504). Shares the exact
+ * `staleFundingCutoff` threshold with `reportStuckFundingClaims`, backed by a
+ * single aggregate query. Counts and ages only — no amounts or patient ids. */
+export async function stuckFundingQueueCounts(now = new Date()) {
+  const stats = await paymentsRepo.aggregateStuckFundingIntents(staleFundingCutoff(now));
+  const oldestAgeSeconds = stats.oldestStartedAt
+    ? Math.max(0, Math.floor((now.getTime() - stats.oldestStartedAt.getTime()) / 1000))
+    : null;
+  return { count: stats.count, oldestAgeSeconds };
+}
+
+/** Count and oldest-item age (seconds past `preparedExpiresAt`) for intents
+ * still in `awaiting_signature` after their prepared window elapsed
+ * (issue #504). Matches `expirePrepared` / `findExpiredPreparedIntentIds`'s
+ * `preparedExpiresAt <= now` threshold, backed by a single aggregate query.
+ * Counts and ages only — no amounts or patient ids. */
+export async function expiredPreparedQueueCounts(now = new Date()) {
+  const stats = await paymentsRepo.aggregateExpiredPreparedIntents(now);
+  const oldestAgeSeconds = stats.oldestExpiresAt
+    ? Math.max(0, Math.floor((now.getTime() - stats.oldestExpiresAt.getTime()) / 1000))
+    : null;
+  return { count: stats.count, oldestAgeSeconds };
 }
 
 /** Escrow event types that mean "an escrow now exists" — the contract emits

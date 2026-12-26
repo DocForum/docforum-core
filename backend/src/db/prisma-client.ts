@@ -136,11 +136,11 @@ export const prisma = new Proxy(extendedClient, {
  */
 export const NOTIFICATION_LISTENER_APPLICATION_NAME = 'docforum-notification-listener';
 
-export function createListenerConnection(): PgClient {
+export function createListenerConnection(applicationName: string = NOTIFICATION_LISTENER_APPLICATION_NAME): PgClient {
   return new PgClient({
     connectionString: config.databaseUrl,
     connectionTimeoutMillis: Number(process.env.DB_CONNECTION_TIMEOUT_MS ?? 5_000),
-    application_name: NOTIFICATION_LISTENER_APPLICATION_NAME,
+    application_name: applicationName,
     keepAlive: true,
   });
 }

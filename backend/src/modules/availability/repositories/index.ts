@@ -25,15 +25,15 @@ export function findSlotTimesByIds(slotIds: string[]) {
   });
 }
 
-export function findExistingSlotRanges(doctorProfileId: string, startTime: Date, endTime: Date) {
-  return prisma.availabilitySlot.findMany({
+export function findExistingSlotRanges(doctorProfileId: string, startTime: Date, endTime: Date, db: DbClient = prisma) {
+  return db.availabilitySlot.findMany({
     where: { doctorProfileId, startTime: { lt: endTime }, endTime: { gt: startTime } },
     select: { startTime: true, endTime: true },
   });
 }
 
-export function createSlots(rows: { doctorProfileId: string; startTime: Date; endTime: Date }[]) {
-  return prisma.availabilitySlot.createMany({ data: rows });
+export function createSlots(rows: { doctorProfileId: string; startTime: Date; endTime: Date }[], db: DbClient = prisma) {
+  return db.availabilitySlot.createMany({ data: rows });
 }
 
 export async function findNextAvailableSlotTimes(

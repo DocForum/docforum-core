@@ -15,6 +15,9 @@ hero:
     - theme: alt
       text: The three repos
       link: /repos/core
+    - theme: alt
+      text: Glossary
+      link: /glossary
 
 features:
   - title: docforum-core

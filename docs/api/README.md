@@ -7,16 +7,16 @@ change an endpoint, edit its row in place, or add new rows through a
 `docs.d/` fragment under that module's heading (`docs.d/README.md`), and
 leave the rest of the file alone.
 
-Base URL: `http://localhost:4000` locally (`PORT` in `.env`). No OpenAPI spec yet — TBD, tracked informally, not blocking Phase 1.
+Base URL: `http://localhost:4000` locally (`PORT` in `.env`). A machine-readable OpenAPI 3.1 spec is generated and committed — see the "OpenAPI specification" section below.
 
-Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found." }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Issue #332.
+Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and `Cache-Control: no-store` (a route may override `Cache-Control`; the SSE stream sends `no-store, no-transform`). `Strict-Transport-Security` is sent in production only. `X-Powered-By` is not sent. An unknown route returns `404 { "code": "ROUTE_NOT_FOUND", "message": "Not found.", "requestId": "<id>" }`. Prisma not-found, foreign-key and uniqueness failures map to `404 NOT_FOUND`, `422 INVALID_REFERENCE` and `409 DUPLICATE_RECORD`, with generic messages that never name a table or constraint (issues #334, #115). Every error body — including the `429` rate-limit response — carries `requestId`, the same id as the `X-Request-Id` response header (issue #551). Issue #332.
 
 ## Health
 
 | Method & path | Auth | Notes |
 |---|---|---|
 | `GET /health/live` | none | Process liveness only; returns `200` while the HTTP process is running. |
-| `GET /health/ready` | none | Cached for three seconds. Returns `200` when required configuration, Postgres, and the latest committed Prisma migration are ready; otherwise `503`. A configured Stellar RPC result is reported separately and does not make the whole API unready. |
+| `GET /health/ready` | none | Cached for three seconds. Returns `200` when required configuration, Postgres, and the latest committed Prisma migration are ready; otherwise `503`. A configured Stellar RPC result and the object-storage probe (`objectStorage`: `disabled` / `reachable` / `unavailable`, a cheap HEAD on the bucket — issue #367) are reported separately and do not make the whole API unready. |
 | `GET /health` | none | Backward-compatible alias for liveness. |
 
 Request-body errors (issue #333), on every route that parses JSON:
@@ -24,7 +24,7 @@ Request-body errors (issue #333), on every route that parses JSON:
 `express.json()`'s limit), `415 UNSUPPORTED_ENCODING` (unknown
 `Content-Encoding`), `415 UNSUPPORTED_CHARSET`, `400 REQUEST_ABORTED`, and
 `400 INVALID_REQUEST_BODY` (e.g. a corrupt gzip body), all in the
-`{ code, message }` envelope. The lab-result upload keeps its own
+`{ code, message, requestId }` envelope. The lab-result upload keeps its own
 `413 LAB_RESULT_TOO_LARGE`.
 
 ## Auth (`/auth`) — `backend/src/modules/auth`
@@ -204,20 +204,20 @@ admin-only routes make outstanding invites visible and cancellable.
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /doctors` | none | Query: optional `specialty` slug, typo-tolerant `q`, `symptom` slug (curated mapping, ranked by mapping strength — issue #60), `availableBefore` (ISO date-time), `limit` (1–50, default 20), and keyset `cursor`. Returns `{ items: [{ id, fullName, nextAvailableAt, specialties: [{ id, name, slug }] }], nextCursor }`; only verified profiles and public fields are returned. One/two-character queries use prefix matching; longer queries use `pg_trgm` similarity. `nextAvailableAt` is the ISO timestamp of the earliest open future slot, or `null`. With `symptom`, an unknown, retired or unmapped symptom is a `200` with empty `items` and an explanatory `hint`. |
-| `GET /doctors/:doctorProfileId` | none | Public detail for one verified, active doctor. Returns `{ id, fullName, nextAvailableAt, specialties: [{ id, name, slug }] }`. Returns `404` for unknown, unverified or deactivated doctors. |
+| `GET /doctors` | none | Query: optional `specialty` slug, typo-tolerant `q`, `symptom` slug (curated mapping, ranked by mapping strength — issue #60), `language` (BCP 47 subtag, matches any of the doctor's languages — issue #496), `availableBefore` (ISO date-time), `limit` (1–50, default 20), and keyset `cursor`. Returns `{ items: [{ id, fullName, languages, nextAvailableAt, specialties: [{ id, name, slug }] }], nextCursor }`; only verified, currently-bookable (`acceptingNewBookings: true` — issue #495) profiles and public fields are returned. One/two-character queries use prefix matching; longer queries use `pg_trgm` similarity. `nextAvailableAt` is the ISO timestamp of the earliest open future slot, or `null`. With `symptom`, an unknown, retired or unmapped symptom is a `200` with empty `items` and an explanatory `hint`. |
+| `GET /doctors/:doctorProfileId` | none | Public detail for one verified, active doctor, whether or not they are currently accepting new bookings. Returns `{ id, fullName, languages, acceptingNewBookings, nextAvailableAt, specialties: [{ id, name, slug }] }`. Returns `404` for unknown, unverified or deactivated doctors. |
 | `GET /doctors/me` | doctor | Returns the caller's own `DoctorProfile`. |
-| `PATCH /doctors/me` | doctor | Updates the caller's own `DoctorProfile` under optimistic concurrency (`If-Match: "<version>"`). Body `{ fullName?: string, timeZone?: string }`, requiring at least one field. `timeZone` must be a canonical IANA time zone identifier (or `UTC`). Modifying `timeZone` preserves the absolute UTC timestamps of existing slots and appointments. |
+| `PATCH /doctors/me` | doctor | Updates the caller's own `DoctorProfile` under optimistic concurrency (`If-Match: "<version>"`). Body `{ fullName?: string, timeZone?: string, acceptingNewBookings?: boolean, languages?: string[] }`, requiring at least one field. `timeZone` must be a canonical IANA time zone identifier (or `UTC`). Modifying `timeZone` preserves the absolute UTC timestamps of existing slots and appointments. `acceptingNewBookings: false` (issue #495) hides the doctor from `GET /doctors`, refuses direct booking of their open slots with `409 DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS`, and excludes them from specialty-only referral routing — it does not affect existing appointments, explicit (named-doctor) referrals, follow-up bookings or pending waitlist offers. `languages` (issue #496) is an array of ISO 639-1 subtags, normalised to lowercase and deduped on write; an empty array means "unknown", not "no languages". |
 | `PUT /doctors/me/specialties` | doctor | Body `{ specialtyIds: string[] }`; replaces the caller's specialty assignments. Unknown ids return `400`. |
 | `PATCH /doctors/:doctorProfileId/verification` | admin | Body `{ status: 'pending'\|'verified'\|'rejected' }`. Manual, admin-gated per PRD FR-3 — there is no automated verification pipeline. |
-| `GET /admin/doctors/verification-queue` | admin | Query: optional `kind` (`profile`\|`specialty`), `specialty` (id or slug), `limit` (default 20, max 100), keyset `cursor`. Returns pending doctor profiles and pending doctor specialty assignments ordered oldest first, with non-clinical review data, queue age in seconds, and `isDeactivated` flag. |
+| `GET /admin/doctors/verification-queue` | admin | Query: optional `kind` (`profile`\|`specialty`), `specialty` (id or slug), `limit` (default 20, max 100), keyset `cursor`. Returns pending doctor profiles and pending doctor specialty assignments ordered oldest first, with non-clinical review data, queue age in seconds, `isDeactivated` flag, and `acceptingNewBookings` flag (issue #495). |
 | `PATCH /doctors/:doctorProfileId/specialties/:specialtyId/verification` | admin | Body `{ status: 'pending'\|'verified'\|'rejected', rejectionReason? }`. Reviewer identity is derived server-side from authenticated admin; `reviewDate` is set server-side. Requires `rejectionReason` (up to 200 chars) when rejecting. Emits transactional `AuditEvent` (`doctor_specialty.verification_changed`); no-op if status is unchanged. |
 
 ## Specialties (`/specialties`) — `backend/src/modules/doctors`
 
 | Method & path | Auth | Notes |
 |---|---|---|
-| `GET /specialties` | none | Lists the seeded specialty catalog as `{ id, name, slug }` records. |
+| `GET /specialties` | none | Lists the seeded specialty catalog as `{ id, name, slug, verifiedDoctorCount }` records. `verifiedDoctorCount` counts verified, active, currently-bookable doctors holding the specialty (same eligibility as `GET /doctors`), computed in one grouped query; `?nonEmpty=true` hides specialties with none (issue #366). |
 
 ## Symptoms (`/symptoms`) — `backend/src/modules/doctors`
 
@@ -242,7 +242,7 @@ not an automated triage tool. Retired symptoms are hidden from search.
 | Method & path | Auth | Body | Notes |
 |---|---|---|---|
 | `GET /availability/doctors/:doctorProfileId/slots` | none | — | Lists that doctor's open, future slots. Public on purpose — a patient needs to see availability before signing in. **Returns `409` if the doctor's account is deactivated or deleted.** |
-| `POST /availability/doctors/:doctorProfileId/slots/generate` | doctor (self only) | `{ date: 'YYYY-MM-DD', startHour, endHour, slotLengthMinutes }` | Fixed-length, single-day generation — no recurrence engine (ARCHITECTURE.md §6.3.6 guardrail). Idempotent: re-running with an overlapping range skips slots that already exist rather than erroring or duplicating. |
+| `POST /availability/doctors/:doctorProfileId/slots/generate` | doctor (self only) | `{ date: 'YYYY-MM-DD', startHour, endHour, slotLengthMinutes }` or `{ date, startTime: 'HH:MM', endTime: 'HH:MM', slotLengthMinutes }` | Fixed-length, single-day generation — no recurrence engine (ARCHITECTURE.md §6.3.6 guardrail). Idempotent: re-running with an overlapping range skips slots that already exist rather than erroring or duplicating. `startTime`/`endTime` (issue #492) are the doctor's local time, minutes a multiple of 5, `24:00` allowed as end of day; send them or the hour pair, not both. |
 
 - `GET /availability/doctors/:doctorProfileId/slots`: supports optional `?from=&to=` ISO date-time query parameters (capped to 31 days span, default to next 14 days, `from` in the past clamped to `now`). Backed by composite index `(doctorProfileId, status, startTime)`.
 
@@ -356,11 +356,11 @@ are carried as `BigInt` end to end. A facility with no published price is
 
 | Method & path | Auth | Body / query | Notes |
 |---|---|---|---|
-| `GET /facilities/eligible` | none | query: `type` (`lab`\|`pharmacy`) **or** `capabilityType` (`lab_test`\|`medication_dispense`) — one of the two required; plus `detail?`, `near=lat,lng`, `radiusKm?`, `limit?` (1–200, default 50), `catalogItemCode?`, `asset?` (default `native`), `at?` (ISO-8601) | Qualified facilities, each with the price in force at `at` (default now) for `catalogItemCode`, optionally sorted ascending by straight-line distance from `near` (Phase 5 issue #74 — indexed bounding box + in-SQL haversine, default radius 50 km when `near` is given without `radiusKm`). Shape: `{ facilities: [{ facilityId, name, type, address, distanceKm, priceOnRequest, price: { amountStroops, effectiveFrom } \| null }] }`. `price: null` + `priceOnRequest: true` is the documented "price on request" state; `distanceKm` is null when no `near` was given or the facility registered no coordinates — such facilities are **never dropped**, they sort last. Public: patients compare prices before signing in. Capability matching (issue #14, PRD FR-13) is unchanged and still **fail closed** — only facilities of `type` holding the matching `FacilityCapability` are listed, and a query with neither `type` nor `capabilityType` is a `400` (no unqualified directory). `radiusKm` without `near` → 400. **The patient's `near` point is never stored or logged** — it reaches SQL only as a bind parameter, and the response carries per-facility distances, never the query point. |
+| `GET /facilities/eligible` | none | query: `type` (`lab`\|`pharmacy`) **or** `capabilityType` (`lab_test`\|`medication_dispense`) — one of the two required; plus `detail?`, `near=lat,lng`, `radiusKm?`, `openNow?` (`true` limits to facilities confirmed open at `at` in their own time zone; facilities with no hours are excluded only when `openNow=true`), `accessible?` (issue #521 — comma-separated `stepFree`\|`accessibleToilet`\|`accessibleParking`\|`hearingLoop`; every named attribute must be explicitly `true`, "unknown" and `false` both excluded), `limit?` (1–200, default 50), `catalogItemCode?`, `asset?` (default `native`), `at?` (ISO-8601), `q?` (2–100 chars, case-insensitive substring match on name — issue #526), `sort?` (`distance`\|`price`, default `distance` — issue #523; `price` requires `catalogItemCode`, 400 otherwise) | Qualified facilities, each with the price in force at `at` (default now) for `catalogItemCode`. Sorted ascending by straight-line distance from `near` by default (Phase 5 issue #74 — indexed bounding box + in-SQL haversine, default radius 50 km when `near` is given without `radiusKm`), or by `sort=price`: cheapest first, price-on-request facilities last, ties broken by distance then id — ordered and `limit`-ed in the DB query itself, not re-sorted in memory, so `limit` returns the cheapest N rather than the nearest N (issue #523). `q` matches the facility name case-insensitively (trigram-indexed `FacilityProfile_name_trgm_idx`, `%`/`_` escaped) and combines with every other filter without ever widening capability matching — a name match can never surface an otherwise-ineligible facility (issue #526). Shape: `{ facilities: [{ facilityId, name, type, address, distanceKm, openingHours, timeZone, contactPhone, stepFreeAccess, accessibleToilet, accessibleParking, hearingLoop, priceOnRequest, price: { amountStroops, effectiveFrom } \| null }] }` (issue #520 adds `openingHours` and IANA `timeZone`; `openingHours: null` is "hours unknown"; issue #522 adds the facility's public `contactPhone`, E.164 or `null`; issue #521 adds the four accessibility attributes, each `true`\|`false`\|`null` — `null` is "unknown" and is never defaulted to `false`). `price: null` + `priceOnRequest: true` is the documented "price on request" state; `distanceKm` is null when no `near` was given or the facility registered no coordinates — such facilities are **never dropped**, they sort last (or first under `sort=price` ties, by id). Public: patients compare prices before signing in. Capability matching (issue #14, PRD FR-13) is unchanged and still **fail closed** — only facilities of `type` holding the matching `FacilityCapability` are listed, and a query with neither `type` nor `capabilityType` is a `400` (no unqualified directory). `radiusKm` without `near` → 400. **The patient's `near` point is never stored or logged** — it reaches SQL only as a bind parameter, and the response carries per-facility distances, never the query point. |
 | `GET /facilities/:facilityId/prices` | none | query: `catalogItemCode?`, `asset?` | The facility's full price history, newest first: `{ prices: [{ id, facilityId, catalogItemCode, asset, amountStroops, effectiveFrom, createdAt }] }`. Public. |
 | `GET /facilities/me/prices` | facility | query: `catalogItemCode?`, `asset?` | Same shape, scoped to the caller's own facility profile (resolved from the access token, so there is no client-supplied id to forge). |
 | `POST /facilities/me/prices` | facility (verified email) | `{ catalogItemCode, amount, asset?, effectiveFrom? }` | Publishes a new version. `amount` is a positive integer string of smallest units (decimals/exponents rejected); `asset` defaults to `native`; `effectiveFrom` defaults to now and may be in the future to schedule a price. `201` with the created version. `409` if that item/asset already has a version with the exact same `effectiveFrom`; `403` for a facility that isn't the caller's. Writes a `FacilityPrice` audit event (`facility_price.created`) in the same transaction. |
-| `POST /facilities` | admin | `{ email, password, name, type, capabilities: [{ capabilityType, detail? }] }` | Creates a facility account (issue #14, PRD OQ-2 — the only creation path; `POST /auth/signup` refuses `facility`). One transaction: `User` (role `facility`, admin-set initial password ≥ 8 chars, `emailVerifiedAt` set since the provider (#17) can't mail a link), `FacilityProfile`, `FacilityCapability` rows, and a `facility.created` `AuditEvent` (ids/counts only). Capabilities must match `type` (`lab` ↔ `lab_test`, `pharmacy` ↔ `medication_dispense`); `detail` is free text (no controlled vocabulary yet). `201` with `{ id, userId, name, type, capabilities, createdAt }` — never the credential. `400` on a type/capability mismatch or empty payload, `409` on a duplicate email. |
+| `POST /facilities` | admin | `{ email, password, name, type, capabilities: [{ capabilityType, detail? }], contactPhone? }` | Creates a facility account (issue #14, PRD OQ-2 — the only creation path; `POST /auth/signup` refuses `facility`). One transaction: `User` (role `facility`, admin-set initial password ≥ 8 chars, `emailVerifiedAt` set since the provider (#17) can't mail a link), `FacilityProfile`, `FacilityCapability` rows, and a `facility.created` `AuditEvent` (ids/counts only). Capabilities must match `type` (`lab` ↔ `lab_test`, `pharmacy` ↔ `medication_dispense`); `detail` is free text (no controlled vocabulary yet). `201` with `{ id, userId, name, type, capabilities, createdAt }` — never the credential. `400` on a type/capability mismatch or empty payload, `409` on a duplicate email. |
 
 Orders: `POST /orders/consultations/:consultationId/{prescriptions,lab-orders}`
 accept **either** a manual `amountStroops` **or** a `catalogItemCode` priced
@@ -558,7 +558,7 @@ guardian/admin revocation is a follow-up).
 |---|---|---|
 | `POST /patients/me/export` | patient | Starts an export of the **caller's own** data. `202` with the export status object and a `Location: /patients/me/export/:id` header. If one is already `pending`/`processing`, returns that one instead of queuing a second. No body is read — there is no way to name another patient. |
 | `GET /patients/me/export/:id` | patient (owner) | Status object (below). `404` for an id that isn't the caller's — the same response as one that doesn't exist. |
-| `GET /patients/me/export/:id/download` | patient (owner) | Streams the bundle as `application/json` (`Content-Disposition: attachment`, `Cache-Control: no-store`). `409 EXPORT_NOT_READY` while pending/processing/failed; `410 EXPORT_EXPIRED` at or after `expiresAt`, even before the cleanup job has run. |
+| `GET /patients/me/export/:id/download` | patient (owner) | Streams the bundle as `application/json` (`Content-Disposition: attachment`, `Cache-Control: no-store`), from object storage when configured or the Postgres chunk fallback when `OBJECT_STORAGE_DRIVER=none` (issue #514; the object key is never exposed). `409 EXPORT_NOT_READY` while pending/processing/failed; `410 EXPORT_EXPIRED` at or after `expiresAt`, even before the cleanup job has run. |
 
 Doctors and admins get `403` on all three — there is no on-behalf-of export.
 
@@ -721,10 +721,10 @@ Evaluation: off if `enabled` is false; on if the user id is in `allowUserIds`; o
 
 ## Not yet implemented
 
-`patients` and `prescriptions` have no routes yet — Phase 2
-(intake) and 4 (orders), see `ROADMAP.md`. Facility price lists themselves shipped
-with issue #127 (`/facilities`, above); the remaining facility-admin surface
-is still pending.
+Facility price lists themselves shipped with issue #127 (`/facilities`,
+above); the remaining facility-admin surface is still pending. `patients`
+and `prescriptions` now have routes — see the Patients section above and
+Prescriptions below.
 
 ## Escrow chain events (/admin/payments/escrow-events)
 
@@ -734,4 +734,4 @@ Pagination (issue #327): events are ordered newest first (`detectedAt` desc, the
 
 ## OpenAPI specification
 
-A machine-readable OpenAPI 3 specification is available at [`backend/openapi.json`](../../backend/openapi.json). The TypeScript types and client are generated from this spec via [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs) into the `@docforum/api-client` package (`packages/api-client/`).
+A machine-readable OpenAPI 3.1 specification is available at [`backend/openapi.json`](../../backend/openapi.json), regenerated by [`backend/scripts/gen-openapi.mjs`](../../backend/scripts/gen-openapi.mjs) and checked for drift in CI. The `@docforum/api-client` package's types (`packages/api-client/src/types.ts`) are generated from that spec by [`packages/api-client/scripts/generate.mjs`](../../packages/api-client/scripts/generate.mjs) — run `npm run generate` in `packages/api-client`, which CI drift-checks the same way — and `packages/api-client/src/client.ts` is a thin, hand-written fetch wrapper over those types.

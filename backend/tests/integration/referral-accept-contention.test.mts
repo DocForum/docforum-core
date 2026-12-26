@@ -87,6 +87,42 @@ describe('referral accept contention (issue #349)', () => {
     expect(result.pending).toBe(REFERRALS - SLOTS);
   });
 
+  it('notifies referring doctors once per accepted referral and nobody for lost races (issue #443)', async () => {
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        const result = await jobs.dispatchOutboxOnce(100);
+        if (result.claimed === 0) break;
+      }
+    } finally {
+      unregister();
+    }
+
+    const referrals = await prisma.referral.findMany({
+      where: { id: { in: seed.referrals.map((r) => r.id) } },
+    });
+    const accepted = referrals.filter((referral) => referral.status === 'accepted');
+    const pending = referrals.filter((referral) => referral.status === 'pending');
+    expect(accepted).toHaveLength(SLOTS);
+
+    const notifications = await prisma.notification.findMany({ where: { type: 'referral_updated' } });
+    for (const referral of accepted) {
+      const doctor = await prisma.doctorProfile.findUniqueOrThrow({ where: { id: referral.referringDoctorId } });
+      const matches = notifications.filter((n) => (n.payload as { referralId?: string }).referralId === referral.id);
+      expect(matches, `notification for accepted referral ${referral.id}`).toHaveLength(1);
+      expect(matches[0]!.userId).toBe(doctor.userId);
+      expect(matches[0]!.sourceEventId).not.toBeNull();
+    }
+    for (const referral of pending) {
+      expect(
+        notifications.some((n) => (n.payload as { referralId?: string }).referralId === referral.id),
+        `lost race referral ${referral.id} must not notify`,
+      ).toBe(false);
+    }
+  });
+
   it('flags a double-booked slot and an inconsistent referral', async () => {
     const winner = await prisma.referral.findFirstOrThrow({
       where: { id: { in: seed.referrals.map((r) => r.id) }, status: 'accepted' },

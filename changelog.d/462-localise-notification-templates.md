@@ -1,0 +1,1 @@
+Phase 9: localise notification email and SMS templates using the recipient's saved locale, with English fallback and catalogue-level PHI checks (issue #462). French copy is newly drafted and should receive native-speaker review.

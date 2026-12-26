@@ -11,3 +11,7 @@
 | Fulfilled within N days | Not available | The endpoint lacks an agreed N and common issued-order source across order types | Not yet available |
 
 The query reads a plain SQL view over appointments and availability slots. It stays current without a refresh job and does not refresh or lock booking tables. Cancelled and future scheduled appointments are excluded from the two available metrics. These are operational measures, not clinical outcome claims.
+
+## Bucketed responses
+
+Add `bucket=week` or `bucket=month` to `GET /admin/metrics` to receive a `buckets` array alongside the overall `metrics`. Each bucket is `{ start, end, partial, metrics }`, where `metrics` has the same shape as the overall aggregate and applies the same independent five-record small-cell suppression. Weeks are UTC calendar weeks starting on Monday; months are UTC calendar months. The `bucketing` object repeats the unit, `timeZone: "UTC"`, and (for weeks) `weekStartsOn: "monday"`. The 366-day range cap still applies. The first and last buckets may be cut by `from` or `to` and are marked `partial: true`. All bucket rows come from one grouped `date_trunc` query, not one query per bucket.

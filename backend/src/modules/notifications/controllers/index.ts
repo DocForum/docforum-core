@@ -3,13 +3,42 @@ import { z } from 'zod';
 import { HttpError } from '../../../http-error';
 import { getParam } from '../../../request-params';
 import * as notificationsService from '../services';
-import { verifyAccessToken } from '../../auth/services';
-import { notificationHub, tokenExpiredFrame } from '../services/stream';
+import { notificationPayloadSchemas } from '../services';
+import { getNotificationRecipient, verifyAccessToken } from '../../auth/services';
+import { formatSseEvent, notificationHub, tokenExpiredFrame } from '../services/stream';
+
+// Issue #548: one value or a comma-separated list of `NotificationType`
+// keys. Unknown values are a 400 (validated against notificationPayloadSchemas,
+// not a free-standing enum), never silently dropped to an empty filter.
+const notificationTypeSchema = z.enum(
+	Object.keys(notificationPayloadSchemas) as [keyof typeof notificationPayloadSchemas, ...(keyof typeof notificationPayloadSchemas)[]],
+);
+
+const typeFilterSchema = z
+	.string()
+	.min(1)
+	.optional()
+	.transform((value, ctx) => {
+		if (value === undefined) return undefined;
+		const values = value.split(',').map((entry) => entry.trim());
+		const parsed = values.map((entry) => notificationTypeSchema.safeParse(entry));
+		const invalid = parsed.find((result) => !result.success);
+		if (invalid) {
+			ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid notification type in "${value}".` });
+			return z.NEVER;
+		}
+		return parsed.map((result) => (result as { success: true; data: keyof typeof notificationPayloadSchemas }).data);
+	});
 
 const listQuerySchema = z.object({
 	unread: z.enum(['true', 'false']).default('false'),
 	limit: z.coerce.number().int().min(1).max(100).default(50),
 	cursor: z.string().min(1).max(256).optional(),
+	type: typeFilterSchema,
+}).strict();
+
+const unreadCountQuerySchema = z.object({
+	type: typeFilterSchema,
 }).strict();
 
 function getUserId(req: Request): string {
@@ -23,12 +52,14 @@ export async function list(req: Request, res: Response) {
 		unreadOnly: query.unread === 'true',
 		limit: query.limit,
 		cursor: query.cursor,
+		types: query.type,
 	});
 	res.status(200).json(result);
 }
 
 export async function unreadCount(req: Request, res: Response) {
-	const count = await notificationsService.getUnreadCount(getUserId(req));
+	const { type } = unreadCountQuerySchema.parse(req.query);
+	const count = await notificationsService.getUnreadCount(getUserId(req), type);
 	res.status(200).json({ count });
 }
 
@@ -42,6 +73,30 @@ export async function markAllRead(req: Request, res: Response) {
 	res.status(200).json({ updated: result.count });
 }
 
+async function currentPhoneOrThrow(userId: string): Promise<string> {
+	const recipient = await getNotificationRecipient(userId);
+	if (!recipient?.phone) {
+		throw new HttpError('SMS_PHONE_REQUIRED', 'Set a phone number before changing SMS consent.');
+	}
+	return recipient.phone;
+}
+
+/** `POST /notifications/sms/opt-in` — consent for the caller's current number. */
+export async function optInSms(req: Request, res: Response) {
+	const userId = getUserId(req);
+	const phone = await currentPhoneOrThrow(userId);
+	await notificationsService.optSmsIn(userId, phone);
+	res.status(200).json({ phone, status: 'opted_in' });
+}
+
+/** `POST /notifications/sms/opt-out` — withdraw consent for the current number. */
+export async function optOutSms(req: Request, res: Response) {
+	const userId = getUserId(req);
+	const phone = await currentPhoneOrThrow(userId);
+	await notificationsService.optSmsOut(userId, phone);
+	res.status(200).json({ phone, status: 'opted_out' });
+}
+
 // SSE stream endpoint (issue #97).
 
 /**
@@ -53,13 +108,29 @@ export const streamTimings = { heartbeatMs: 15_000 };
 /** Client retry hint sent once on connect, in milliseconds. */
 const RETRY_MS = 5_000;
 
-export function stream(req: Request, res: Response) {
+function frameId(frame: string): string | undefined {
+  const match = /^id: (.+)$/m.exec(frame);
+  return match?.[1];
+}
+
+export async function stream(req: Request, res: Response) {
   if (!req.user) throw new HttpError('AUTHENTICATION_REQUIRED', 'Authentication required.');
   const userId = req.user.id;
 
   // The access token expires mid-stream. Read its `exp` to schedule the close.
   const token = req.headers.authorization?.slice('Bearer '.length) ?? '';
   const exp = (verifyAccessToken(token) as { exp?: number }).exp;
+  const lastEventIdHeader = req.headers['last-event-id'];
+  const lastEventId = typeof lastEventIdHeader === 'string' ? lastEventIdHeader.trim() : undefined;
+
+  // Buffer live frames while the replay query runs, so an event that arrives
+  // live and is also replayed is only sent once (issue #448).
+  let replaying = !!lastEventId;
+  const buffered: string[] = [];
+  const writeFrame = (frame: string) => {
+    if (replaying) buffered.push(frame);
+    else res.write(frame);
+  };
 
   let unsubscribe = () => {};
   let heartbeat: NodeJS.Timeout | undefined = undefined;
@@ -77,10 +148,7 @@ export function stream(req: Request, res: Response) {
   };
 
   // Registering first means a 429 is returned before any stream headers go out.
-  unsubscribe = notificationHub.subscribe(userId, {
-    write: (frame: string) => res.write(frame),
-    end: finish,
-  });
+  unsubscribe = notificationHub.subscribe(userId, { write: writeFrame, end: finish });
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream');
@@ -93,7 +161,6 @@ export function stream(req: Request, res: Response) {
   res.flushHeaders();
   res.write(`retry: ${RETRY_MS}\n\n`);
 
-  // `Last-Event-ID` is accepted but not replayed yet; see services/stream.ts.
   heartbeat = setInterval(() => res.write(': heartbeat\n\n'), streamTimings.heartbeatMs);
   expiry =
     exp === undefined
@@ -103,5 +170,40 @@ export function stream(req: Request, res: Response) {
           finish();
         }, Math.max(0, exp * 1000 - Date.now()));
 
-  req.on('close', cleanup);
+  let closed = false;
+  req.on('close', () => {
+    closed = true;
+    cleanup();
+  });
+
+  const replayedIds = new Set<string>();
+  if (lastEventId) {
+    // Unknown or foreign ids are treated as no header, without an error.
+    const replay = await notificationsService.getReplayAfter(userId, lastEventId);
+    if (!closed) {
+      if (replay?.resync) {
+        res.write(formatSseEvent({ event: 'resync', data: { reason: 'replay-limit-exceeded' } }));
+      } else if (replay) {
+        for (const notification of replay.notifications) {
+          replayedIds.add(notification.id);
+          res.write(
+            formatSseEvent({
+              id: notification.id,
+              event: 'notification',
+              data: { id: notification.id, type: notification.type },
+            }),
+          );
+        }
+      }
+    }
+  }
+  replaying = false;
+  if (!closed) {
+    for (const frame of buffered) {
+      const id = frameId(frame);
+      if (id && replayedIds.has(id)) continue;
+      res.write(frame);
+    }
+  }
+  buffered.length = 0;
 }

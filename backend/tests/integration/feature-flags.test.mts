@@ -1,6 +1,6 @@
-// Feature flags (issue #132): admin list/toggle with an audit event per
-// change, GET /me/flags, role/user targeting, and the wallet-funding gate on
-// the payments prepare endpoint. Port 5456.
+// Feature flags (issue #132): admin list/toggle/delete with an audit event
+// per change, GET /me/flags, role/user targeting, and the wallet-funding gate
+// on the payments prepare endpoint. Port 5456.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +30,7 @@ describe('feature flags', () => {
 
   const adminAuth = () => ({ Authorization: `Bearer ${admin.accessToken}` });
   const patch = (key: string, body: object) => request(app).patch(`/admin/feature-flags/${key}`).set(adminAuth()).send(body);
+  const del = (key: string) => request(app).delete(`/admin/feature-flags/${key}`).set(adminAuth());
   const flagsFor = async (user: { accessToken: string }) => {
     const res = await request(app).get('/me/flags').set('Authorization', `Bearer ${user.accessToken}`);
     expect(res.status).toBe(200);
@@ -75,16 +76,19 @@ describe('feature flags', () => {
     expect((await flagsFor(patient))['payments.wallet_funding']).toBe(false);
   });
 
-  it('only admins can list or change flags', async () => {
+  it('only admins can list, change, or delete flags', async () => {
     const asPatient = { Authorization: `Bearer ${patient.accessToken}` };
     expect((await request(app).get('/admin/feature-flags').set(asPatient)).status).toBe(403);
     expect((await request(app).patch('/admin/feature-flags/x.y').set(asPatient).send({ enabled: true })).status).toBe(403);
+    expect((await request(app).delete('/admin/feature-flags/x.y').set(asPatient)).status).toBe(403);
     expect((await request(app).get('/admin/feature-flags')).status).toBe(401);
+    expect((await request(app).delete('/admin/feature-flags/x.y')).status).toBe(401);
     expect((await request(app).get('/me/flags')).status).toBe(401);
   });
 
   it('validates the key and the body', async () => {
     expect((await patch('Bad Key', { enabled: true })).status).toBe(400);
+    expect((await del('Bad Key')).status).toBe(400);
     expect((await patch('demo.flag', {})).status).toBe(400);
     expect((await patch('demo.flag', { rolloutPercent: 101 })).status).toBe(400);
     expect((await patch('demo.flag', { enabled: true, surprise: 1 })).status).toBe(400);
@@ -105,6 +109,57 @@ describe('feature flags', () => {
     expect(events.map((e) => e.action)).toEqual(['feature_flag.created', 'feature_flag.updated']);
     expect(events[0]).toMatchObject({ fromState: null, toState: 'enabled', actorUserId: admin.userId, actorRole: 'admin' });
     expect(events[1]).toMatchObject({ fromState: 'enabled', toState: 'disabled', actorUserId: admin.userId });
+  });
+
+  it('deletes a retired flag, writes one audit event with counts, and protects known keys', async () => {
+    const created = await patch('demo.retired', {
+      enabled: true,
+      rolloutPercent: 25,
+      allowUserIds: [patient.userId],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    expect((await flagsFor(patient))['demo.retired']).toBe(true);
+
+    // Still referenced in code (WALLET_FUNDING_FLAG): refused, row kept, no audit.
+    const protectedRes = await del('payments.wallet_funding');
+    expect(protectedRes.status).toBe(409);
+    expect(protectedRes.body.code).toBe('FLAG_IN_USE');
+    expect(await prisma.featureFlag.findUnique({ where: { key: 'payments.wallet_funding' } })).not.toBeNull();
+    expect(
+      await prisma.auditEvent.count({
+        where: { entityType: 'FeatureFlag', entityId: 'payments.wallet_funding', action: 'feature_flag.deleted' },
+      }),
+    ).toBe(0);
+
+    // Unknown key: 404.
+    const missingRes = await del('demo.missing');
+    expect(missingRes.status).toBe(404);
+    expect(missingRes.body.code).toBe('FLAG_NOT_FOUND');
+
+    const deletedRes = await del('demo.retired');
+    expect(deletedRes.status).toBe(204);
+    expect(await prisma.featureFlag.findUnique({ where: { key: 'demo.retired' } })).toBeNull();
+    expect((await flagsFor(patient))['demo.retired']).toBeUndefined();
+
+    const { isEnabled } = await import('../../src/modules/flags/services/index.js');
+    expect(await isEnabled('demo.retired', { id: patient.userId, role: 'patient' })).toBe(false);
+
+    const events = await prisma.auditEvent.findMany({
+      where: { entityType: 'FeatureFlag', entityId: 'demo.retired' },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(events.map((e) => e.action)).toEqual(['feature_flag.created', 'feature_flag.deleted']);
+    const deletedEvent = events[1];
+    expect(deletedEvent).toMatchObject({
+      fromState: 'enabled',
+      toState: null,
+      actorUserId: admin.userId,
+      actorRole: 'admin',
+    });
+    expect(deletedEvent.metadata).toMatchObject({ rolloutPercent: 25, allowRoleCount: 0, allowUserCount: 1 });
+    expect(JSON.stringify(deletedEvent.metadata)).not.toContain(patient.userId);
+
+    expect((await del('demo.retired')).status).toBe(404);
   });
 
   it('user-id targeting turns a flag on for exactly that user; the audit trail stores counts, not ids', async () => {

@@ -1,0 +1,5 @@
+generic_name,strength,form,route,external_code
+Amoxicillin,500 mg,capsule,oral,NDC-FIXTURE-AMOX
+Ibuprofen,200 mg,tablet,oral,NDC-FIXTURE-IBU
+,250 mg,tablet,oral,NDC-FIXTURE-MISSING-NAME
+Metformin,500 mg,,oral,NDC-FIXTURE-MISSING-FORM

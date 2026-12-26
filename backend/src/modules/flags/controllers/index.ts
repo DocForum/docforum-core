@@ -21,3 +21,9 @@ export async function updateFlag(req: Request, res: Response) {
   const flag = await flagsService.updateFlag(auditActor(req), key, patch);
   res.status(200).json(flag);
 }
+
+export async function deleteFlag(req: Request, res: Response) {
+  const key = flagKeySchema.parse(req.params.key);
+  await flagsService.deleteFlag(auditActor(req), key);
+  res.status(204).end();
+}

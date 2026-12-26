@@ -11,3 +11,4 @@ export const adminFlagsRouter = Router();
 adminFlagsRouter.use(authenticate, requireRole('admin'));
 adminFlagsRouter.get('/feature-flags', flagsController.listFlags);
 adminFlagsRouter.patch('/feature-flags/:key', flagsController.updateFlag);
+adminFlagsRouter.delete('/feature-flags/:key', flagsController.deleteFlag);

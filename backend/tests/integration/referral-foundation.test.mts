@@ -458,4 +458,84 @@ describe('referral foundation', () => {
     expect(detail.body.snapshotIntake).toBeNull();
   });
 
+  // ---- issue #442: referral.created outbox event + patient notification --
+
+  it('publishes referral.created in the creation transaction and notifies the patient once', async () => {
+    const { consultationId } = await consultationRitual(app, patient, doctorA);
+    const created = await createReferral(app, doctorA, {
+      sourceConsultationId: consultationId,
+      targetDoctorId: doctorB.profileId,
+      snapshotNotes: 'notify on creation',
+    });
+    expect(created.status).toBe(201);
+    const referralId = created.body.id as string;
+
+    const events = await prisma.outboxEvent.findMany({
+      where: { type: 'referral.created', payload: { path: ['referralId'], equals: referralId } },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.payload).toEqual({ referralId, patientUserId: patient.userId });
+
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      await jobs.dispatchOutboxOnce(100);
+      const notification = await prisma.notification.findUnique({
+        where: { sourceEventId: events[0]!.id },
+      });
+      expect(notification).toMatchObject({
+        userId: patient.userId,
+        type: 'referral_created',
+        payload: { referralId },
+      });
+
+      await prisma.outboxEvent.update({
+        where: { id: events[0]!.id },
+        data: { status: 'pending', processedAt: null },
+      });
+      await jobs.dispatchOutboxOnce(100);
+      expect(
+        await prisma.notification.count({ where: { sourceEventId: events[0]!.id } }),
+      ).toBe(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('publishes one referral.created event per referral in a batch', async () => {
+    const doctorC = await makeDoctor(app, prisma, emailedTokens, runId + 201);
+    const { consultationId } = await consultationRitual(app, patient, doctorA);
+    const before = await prisma.outboxEvent.count({ where: { type: 'referral.created' } });
+    const batch = await request(app)
+      .post(`/referrals/from-consultation/${consultationId}`)
+      .set('Authorization', `Bearer ${doctorA.accessToken}`)
+      .send({
+        targets: [
+          { targetDoctorId: doctorB.profileId, snapshotNotes: 'batch one' },
+          { targetDoctorId: doctorC.profileId, snapshotNotes: 'batch two' },
+        ],
+      });
+    expect(batch.status).toBe(201);
+    expect(batch.body).toHaveLength(2);
+    expect(await prisma.outboxEvent.count({ where: { type: 'referral.created' } })).toBe(before + 2);
+  });
+
+  it('publishes nothing when a batch rolls back', async () => {
+    const { consultationId } = await consultationRitual(app, patient, doctorA);
+    const before = await prisma.outboxEvent.count({ where: { type: 'referral.created' } });
+    const failed = await request(app)
+      .post(`/referrals/from-consultation/${consultationId}`)
+      .set('Authorization', `Bearer ${doctorA.accessToken}`)
+      .send({
+        targets: [
+          { targetDoctorId: doctorB.profileId, snapshotNotes: 'first' },
+          { targetDoctorId: doctorB.profileId, snapshotNotes: 'duplicate' },
+        ],
+      });
+    expect(failed.status).toBe(422);
+    expect(await prisma.referral.count({ where: { sourceConsultationId: consultationId } })).toBe(0);
+    expect(await prisma.outboxEvent.count({ where: { type: 'referral.created' } })).toBe(before);
+  });
+
 });

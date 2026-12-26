@@ -123,6 +123,7 @@ describe('PaymentIntent BigInt round-trip (Prisma 7 driver adapter)', () => {
     expect(reloaded.amount).toBe(UNSAFE_AMOUNT);
     // Guards against a future refactor that "helpfully" converts to Number.
     expect(Number(reloaded.amount)).not.toBe(UNSAFE_AMOUNT);
+    expect(paymentsService.amountDecimalForAsset(reloaded.amount, reloaded.assetCode)).toBe('900719925.4740993');
   });
 
   it('round-trips a realistic stroop amount', async () => {
@@ -130,6 +131,9 @@ describe('PaymentIntent BigInt round-trip (Prisma 7 driver adapter)', () => {
 
     expect(typeof reloaded.amount).toBe('bigint');
     expect(reloaded.amount).toBe(XLM_AMOUNT);
+    // Issue #368: the decimal conversion uses BigInt/string only and stays
+    // exact for values Number cannot hold.
+    expect(paymentsService.amountDecimalForAsset(reloaded.amount, reloaded.assetCode)).toBe('0.0500000');
   });
 
   it('round-trips a nullable BigInt (escrowId) as null, then as a value', async () => {

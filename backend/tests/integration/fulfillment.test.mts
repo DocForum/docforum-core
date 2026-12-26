@@ -490,3 +490,122 @@ describe('partial fulfillment (issue #73)', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('receipt confirmation on FulfillmentRecord (issue #515)', () => {
+  async function createFulfilledLabRecord(tag: string) {
+    const context = await createOrderContext();
+    const labOrder = await prisma.labOrder.create({
+      data: {
+        consultationId: context.consultationId,
+        patientProfileId,
+        orderingDoctorId: context.doctorProfileId,
+        facilityProfileId: facilityA.profile.id,
+        amountStroops: 500n,
+        testType: tag,
+        urgency: 'routine',
+      },
+    });
+    const routed = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'lab_order', orderId: labOrder.id, facilityId: facilityA.profile.id });
+    expect(routed.status).toBe(201);
+    const row = await itemRowId(routed.body.id, labOrder.id);
+    const dispense = await request(app)
+      .patch(`/pharmacy-orders/fulfillments/${routed.body.id}/items/${row}`)
+      .set('Authorization', `Bearer ${facilityA.token}`)
+      .send({ status: 'dispensed', quantityDispensed: 1 });
+    expect(dispense.status).toBe(200);
+    expect(dispense.body.orderStatus).toBe('fulfilled');
+    return routed.body.id as string;
+  }
+
+  const confirm = (recordId: string, token: string) =>
+    request(app)
+      .post(`/pharmacy-orders/fulfillments/${recordId}/confirm-receipt`)
+      .set('Authorization', `Bearer ${token}`);
+
+  it('confirms a fulfilled record once, audits it, and rejects repeat/before-fulfillment attempts', async () => {
+    // Before fulfilment: a routed-but-pending record is not confirmable.
+    const pendingPrescription = await createPrescriptionWithItems(['Pending Receipt 10mg']);
+    const pendingRoute = await request(app)
+      .post('/pharmacy-orders/fulfillments')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ orderType: 'prescription', orderId: pendingPrescription.id, facilityId: facilityA.profile.id });
+    expect(pendingRoute.status).toBe(201);
+    const early = await confirm(pendingRoute.body.id, patientToken);
+    expect(early.status).toBe(409);
+    expect(early.body.code).toBe('FULFILLMENT_NOT_FULFILLED');
+    expect((await prisma.fulfillmentRecord.findUniqueOrThrow({ where: { id: pendingRoute.body.id } })).confirmedAt).toBeNull();
+
+    const recordId = await createFulfilledLabRecord(`confirm-${runId}`);
+
+    // A different patient cannot confirm (404, ownership hidden) and a
+    // facility is refused by the route's role gate (403).
+    const otherUser = await prisma.user.create({
+      data: {
+        email: `other-patient-${runId}@example.com`,
+        passwordHash: 'unused',
+        role: 'patient',
+        emailVerifiedAt: new Date(),
+      },
+    });
+    await prisma.patientProfile.create({ data: { userId: otherUser.id, fullName: 'Other Patient' } });
+    const otherToken = signAccessToken({ sub: otherUser.id, role: 'patient' });
+    expect((await confirm(recordId, otherToken)).status).toBe(404);
+    expect((await confirm(recordId, facilityA.token)).status).toBe(403);
+    expect((await prisma.fulfillmentRecord.findUniqueOrThrow({ where: { id: recordId } })).confirmedAt).toBeNull();
+
+    const first = await confirm(recordId, patientToken);
+    expect(first.status).toBe(200);
+    expect(first.body.status).toBe('fulfilled');
+    expect(first.body.confirmedAt).toBeTruthy();
+    const confirmedAt = new Date(first.body.confirmedAt as string);
+    expect(Number.isNaN(confirmedAt.getTime())).toBe(false);
+
+    const event = await prisma.auditEvent.findFirstOrThrow({
+      where: { entityType: 'FulfillmentRecord', entityId: recordId, action: 'fulfillment.receipt_confirmed' },
+    });
+    expect(event).toMatchObject({
+      actorRole: 'patient',
+      fromState: 'fulfilled',
+      toState: 'confirmed',
+      metadata: { confirmationSource: 'patient' },
+    });
+    expect(event.actorUserId).toBeTruthy();
+    expect(event.requestId).toBeTruthy();
+
+    const second = await confirm(recordId, patientToken);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('FULFILLMENT_ALREADY_CONFIRMED');
+    expect(await prisma.auditEvent.count({ where: { entityType: 'FulfillmentRecord', entityId: recordId } })).toBe(1);
+  });
+
+  it('auto-confirms a fulfilled record after the window in the expiry job', async () => {
+    const recordId = await createFulfilledLabRecord(`auto-confirm-${runId}`);
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await prisma.$executeRaw`UPDATE "FulfillmentRecord" SET "updatedAt" = ${old} WHERE "id" = ${recordId}`;
+
+    const { expireUnconfirmedOrders } = await import('../../src/jobs/order-expiry.js');
+    const result = await expireUnconfirmedOrders(1, { maxPerRun: 100 });
+    expect(result.confirmedCount).toBeGreaterThanOrEqual(1);
+
+    const updated = await prisma.fulfillmentRecord.findUniqueOrThrow({ where: { id: recordId } });
+    expect(updated.confirmedAt).toBeTruthy();
+    const event = await prisma.auditEvent.findFirstOrThrow({
+      where: { entityType: 'FulfillmentRecord', entityId: recordId, action: 'fulfillment.receipt_confirmed' },
+    });
+    expect(event).toMatchObject({
+      actorUserId: null,
+      actorRole: null,
+      fromState: 'fulfilled',
+      toState: 'confirmed',
+      metadata: { confirmationSource: 'timeout' },
+    });
+
+    // A late patient confirmation is refused as already confirmed.
+    const late = await confirm(recordId, patientToken);
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('FULFILLMENT_ALREADY_CONFIRMED');
+  });
+});

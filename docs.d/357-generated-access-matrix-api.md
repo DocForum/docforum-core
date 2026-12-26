@@ -1,6 +1,6 @@
 ---
 file: docs/api/README.md
-after: "Base URL: `http://localhost:4000` locally (`PORT` in `.env`). No OpenAPI spec yet"
+after: "Base URL: `http://localhost:4000` locally (`PORT` in `.env`)."
 ---
 **Which role reaches which route is generated, not hand-kept:**
 `docs/api/access-matrix.md`, built from the routers by

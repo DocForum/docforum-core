@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireRole, requireVerifiedEmail } from '../../../middleware/auth';
+import { apiRateLimit } from '../../../middleware/rate-limit';
 import * as consultationsController from '../controllers';
 
 /**
@@ -48,6 +49,8 @@ consultationsRouter.post(
   requireVerifiedEmail,
   consultationsController.create,
 );
+// Registered before /:consultationId so "attachments" is not captured as a consultationId.
+consultationsRouter.get('/attachments/quota', apiRateLimit, authenticate, consultationsController.getAttachmentQuota);
 consultationsRouter.get('/:consultationId', authenticate, consultationsController.getOne);
 
 // --- Issue #62: signed attachment download --------------------------------

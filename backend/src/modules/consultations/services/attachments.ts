@@ -111,6 +111,24 @@ export async function userAttachmentBytes(userId: string): Promise<number> {
   return consultationsRepo.sumAttachmentBytesForUser(prisma, userId);
 }
 
+export interface AttachmentQuota {
+  usedBytes: number;
+  limitBytes: number;
+  maxBytesPerFile: number;
+  maxFilesPerMessage: number;
+}
+
+/** Returns the caller's current attachment storage usage and configured limits. */
+export async function getAttachmentQuota(userId: string): Promise<AttachmentQuota> {
+  const usedBytes = await userAttachmentBytes(userId);
+  return {
+    usedBytes,
+    limitBytes: config.consultations.attachmentQuotaBytes,
+    maxBytesPerFile: config.consultations.attachmentMaxBytes,
+    maxFilesPerMessage: config.consultations.attachmentMaxPerMessage,
+  };
+}
+
 /** Serves a signed download. The signature and expiry are the whole
  * authorisation here — this is what makes the minted URL short-lived and
  * unguessable without being a long-lived public link. */

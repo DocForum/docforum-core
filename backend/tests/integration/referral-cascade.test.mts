@@ -34,6 +34,7 @@ const pg = new EmbeddedPostgres({
   password: 'docforum',
   port: PORT,
   persistent: false,
+  initdbFlags: ['--encoding=UTF8'],
 });
 const databaseUrl = `postgresql://docforum:docforum@localhost:${PORT}/docforum_test`;
 
@@ -63,6 +64,7 @@ async function freshAcceptedReferral(
 describe('referral cascade on appointment transitions', () => {
   let app: ReturnType<typeof import('../../src/app.js').createApp>;
   let prisma: typeof import('../../src/db/prisma-client.js').prisma;
+  let config: typeof import('../../src/config/index.js').config;
   const emailedTokens = new Map<string, string>();
   let doctorA: Awaited<ReturnType<typeof makeDoctor>>;
   let doctorB: Awaited<ReturnType<typeof makeDoctor>>;
@@ -72,18 +74,24 @@ describe('referral cascade on appointment transitions', () => {
     await pg.initialise();
     await pg.start();
     await pg.createDatabase('docforum_test');
-    execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
-      cwd: BACKEND_ROOT,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdio: 'pipe',
-    });
+    execFileSync(
+      process.execPath,
+      [path.join(BACKEND_ROOT, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
+      {
+        cwd: BACKEND_ROOT,
+        env: { ...process.env, DATABASE_URL: databaseUrl },
+        stdio: 'pipe',
+      },
+    );
     // Must be set before the app module (and its PrismaClient) loads.
     process.env.DATABASE_URL = databaseUrl;
 
     const appModule = await import('../../src/app.js');
     const dbModule = await import('../../src/db/prisma-client.js');
+    const configModule = await import('../../src/config/index.js');
     app = appModule.createApp();
     prisma = dbModule.prisma;
+    config = configModule.config;
 
     await installEmailCapture(emailedTokens);
     const specialtyId = await makeSpecialty(prisma, `Cardiology ${runId}`);
@@ -165,36 +173,56 @@ describe('referral cascade on appointment transitions', () => {
     expect(referral.status).toBe('completed');
   });
 
-  it('first no-show returns the referral to pending with noShowCount=1; second expires it with the referring-doctor flag', async () => {
-    const { referralId, appointmentId } = await freshAcceptedReferral(app, doctorA, doctorB, patient);
-    const beforeFirst = await prisma.appointment.findUniqueOrThrow({ where: { id: appointmentId } });
-    await shiftSlotToPast(prisma, beforeFirst.availabilitySlotId!);
+  it.each([
+    { label: '1 (first no-show expires)', threshold: 1, useDefault: false },
+    { label: '2 (default)', threshold: 2, useDefault: true },
+    { label: '3', threshold: 3, useDefault: false },
+  ])('expires a referral on no-show #$threshold when REFERRAL_NO_SHOW_EXPIRY_THRESHOLD is $label', async ({ threshold, useDefault }) => {
+    const original = config.referrals.noShowExpiryThreshold;
+    if (useDefault) {
+      expect(original).toBe(threshold);
+    } else {
+      (config.referrals as { noShowExpiryThreshold: number }).noShowExpiryThreshold = threshold;
+    }
 
-    const first = await setAppointmentStatus(app, doctorB, appointmentId, 'no_show');
-    expect(first.status).toBe(200);
-    let referral = await prisma.referral.findUniqueOrThrow({ where: { id: referralId } });
-    expect(referral.status).toBe('pending');
-    expect(referral.noShowCount).toBe(1);
-    expect(referral.referringDoctorNotifiedAt).toBeNull();
+    try {
+      const { referralId, appointmentId } = await freshAcceptedReferral(app, doctorA, doctorB, patient);
+      let currentAppointmentId = appointmentId;
 
-    // Re-book: accept again (snapshot reused, no re-intake).
-    const slots = await generateSlots(app, doctorB, 2);
-    const rebooked = await acceptReferral(app, patient, referralId, slots[0]);
-    expect(rebooked.status).toBe(200);
-    const secondAppointmentId = rebooked.body.resultingAppointmentId as string;
-    const beforeSecond = await prisma.appointment.findUniqueOrThrow({ where: { id: secondAppointmentId } });
-    await shiftSlotToPast(prisma, beforeSecond.availabilitySlotId!);
+      for (let attempt = 1; attempt <= threshold; attempt += 1) {
+        const before = await prisma.appointment.findUniqueOrThrow({ where: { id: currentAppointmentId } });
+        await shiftSlotToPast(prisma, before.availabilitySlotId!);
 
-    const second = await setAppointmentStatus(app, doctorB, secondAppointmentId, 'no_show');
-    expect(second.status).toBe(200);
-    referral = await prisma.referral.findUniqueOrThrow({ where: { id: referralId } });
-    expect(referral.status).toBe('expired');
-    expect(referral.noShowCount).toBe(2);
-    expect(referral.referringDoctorNotifiedAt).not.toBeNull();
-    expect(referral.expiredReason).toBe('no_show');
-    expect(referral.expiredAt).not.toBeNull();
-    // The expiring no-show appointment stays linked as the reason.
-    expect(referral.resultingAppointmentId).toBe(secondAppointmentId);
+        const res = await setAppointmentStatus(app, doctorB, currentAppointmentId, 'no_show');
+        expect(res.status).toBe(200);
+
+        const referral = await prisma.referral.findUniqueOrThrow({ where: { id: referralId } });
+        expect(referral.noShowCount).toBe(attempt);
+
+        if (attempt < threshold) {
+          expect(referral.status).toBe('pending');
+          expect(referral.referringDoctorNotifiedAt).toBeNull();
+          expect(referral.expiredReason).toBeNull();
+          expect(referral.expiredAt).toBeNull();
+          expect(referral.resultingAppointmentId).toBeNull();
+
+          // Re-book: accept again (snapshot reused, no re-intake).
+          const slots = await generateSlots(app, doctorB, 2);
+          const rebooked = await acceptReferral(app, patient, referralId, slots[0]);
+          expect(rebooked.status).toBe(200);
+          currentAppointmentId = rebooked.body.resultingAppointmentId as string;
+        } else {
+          expect(referral.status).toBe('expired');
+          expect(referral.referringDoctorNotifiedAt).not.toBeNull();
+          expect(referral.expiredReason).toBe('no_show');
+          expect(referral.expiredAt).not.toBeNull();
+          // The expiring no-show appointment stays linked as the reason.
+          expect(referral.resultingAppointmentId).toBe(currentAppointmentId);
+        }
+      }
+    } finally {
+      (config.referrals as { noShowExpiryThreshold: number }).noShowExpiryThreshold = original;
+    }
   });
 
   it('completing the referral-origin appointment completes the referral', async () => {

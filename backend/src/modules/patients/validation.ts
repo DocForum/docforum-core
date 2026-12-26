@@ -1,5 +1,20 @@
 import { z } from 'zod';
 
+const fullNameSchema = z.string().trim().min(1).max(200);
+
+const dateOfBirthSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'dateOfBirth must be YYYY-MM-DD')
+  .transform((value, ctx) => {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    // Rejects impossible dates like 2020-02-30 (Date would roll them over).
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      ctx.addIssue({ code: 'custom', message: 'dateOfBirth must be a real calendar date.' });
+      return z.NEVER;
+    }
+    return date;
+  });
+
 // Phase 8, issue #41 — `DELETE /patients/me` re-confirms the password.
 export const deleteAccountSchema = z.object({
   password: z.string().min(1, 'password is required to delete your account.'),
@@ -8,19 +23,8 @@ export const deleteAccountSchema = z.object({
 // Phase 2, issue #272: patient profile update with optimistic concurrency.
 export const updatePatientProfileSchema = z
   .object({
-    fullName: z.string().trim().min(1).max(200).optional(),
-    dateOfBirth: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'dateOfBirth must be YYYY-MM-DD')
-      .transform((value, ctx) => {
-        const date = new Date(`${value}T00:00:00.000Z`);
-        if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-          ctx.addIssue({ code: 'custom', message: 'dateOfBirth must be a real calendar date.' });
-          return z.NEVER;
-        }
-        return date;
-      })
-      .optional(),
+    fullName: fullNameSchema.optional(),
+    dateOfBirth: dateOfBirthSchema.optional(),
   })
   .strict()
   .refine((data) => data.fullName !== undefined || data.dateOfBirth !== undefined, {
@@ -32,18 +36,16 @@ export const updatePatientProfileSchema = z
 // ...) is rejected outright — dependents are create-only, never linked.
 export const createDependentSchema = z
   .object({
-    fullName: z.string().trim().min(1).max(200),
-    dateOfBirth: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'dateOfBirth must be YYYY-MM-DD')
-      .transform((value, ctx) => {
-        const date = new Date(`${value}T00:00:00.000Z`);
-        // Rejects impossible dates like 2020-02-30 (Date would roll them over).
-        if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
-          ctx.addIssue({ code: 'custom', message: 'dateOfBirth must be a real calendar date.' });
-          return z.NEVER;
-        }
-        return date;
-      }),
+    fullName: fullNameSchema,
+    dateOfBirth: dateOfBirthSchema,
   })
   .strict();
+
+// Phase 8, issue #498: guardians may correct a dependent's name and/or DOB.
+// Reuses createDependentSchema's fields and date validation.
+export const updateDependentSchema = createDependentSchema
+  .partial()
+  .strict()
+  .refine((data) => data.fullName !== undefined || data.dateOfBirth !== undefined, {
+    message: 'At least one field (fullName or dateOfBirth) must be provided.',
+  });

@@ -145,6 +145,174 @@ function getImports(filePath) {
   return imports;
 }
 
+// Issue #539: the top-level module name only (e.g. "referrals"), one level
+// up from the finer `modules/<name>/<subdir>` granularity used elsewhere in
+// this file, for the service-dependency graph.
+function topLevelModuleName(filePath) {
+  const rel = path.relative(MODULES_ROOT, filePath);
+  const parts = rel.split(path.sep);
+  return parts.length >= 1 ? parts[0] : null;
+}
+
+// Issue #539: does this import point at another module's `services`
+// directory (the one sanctioned cross-module seam, AGENTS.md hard rule 4)?
+// Returns that module's top-level name, or null.
+function resolveServiceImportModule(importPath, fileDir) {
+  if (!importPath.startsWith('.')) return null;
+  const resolved = path.resolve(fileDir, importPath);
+  const rel = path.relative(MODULES_ROOT, resolved);
+  const parts = rel.split(path.sep);
+  if (parts.length < 2 || parts[0].startsWith('..')) return null;
+  if (parts[1] !== 'services') return null;
+  return parts[0];
+}
+
+// Issue #539: build a module -> Set<module> graph of service-level
+// dependencies ("A imports B's services"), plus any cycles found in it.
+// Self-edges are dropped; the graph is otherwise exactly what the hard-rule-4
+// boundary check already treats as the sanctioned cross-module path.
+function buildServiceDependencyGraph(moduleFiles) {
+  const edges = new Map(); // module -> Set<module>
+  for (const [, files] of moduleFiles) {
+    for (const filePath of files) {
+      const fromModule = topLevelModuleName(filePath);
+      if (!fromModule) continue;
+      const fileDir = path.dirname(filePath);
+      for (const importPath of getImports(filePath)) {
+        const toModule = resolveServiceImportModule(importPath, fileDir);
+        if (!toModule || toModule === fromModule) continue;
+        if (!edges.has(fromModule)) edges.set(fromModule, new Set());
+        edges.get(fromModule).add(toModule);
+      }
+    }
+  }
+  return edges;
+}
+
+// Issue #539: simple DFS cycle detection over the dependency graph. Returns
+// each cycle once, as the ordered list of modules in it (first repeated at
+// the end), de-duplicated regardless of which node in the cycle was visited
+// first.
+function findCycles(edges) {
+  const cycles = [];
+  const seenCycleKeys = new Set();
+  const visiting = [];
+  const visitingSet = new Set();
+  const done = new Set();
+
+  function visit(node) {
+    if (done.has(node)) return;
+    if (visitingSet.has(node)) {
+      const start = visiting.indexOf(node);
+      const cycle = [...visiting.slice(start), node];
+      const key = [...new Set(cycle.slice(0, -1))].sort().join(',');
+      if (!seenCycleKeys.has(key)) {
+        seenCycleKeys.add(key);
+        cycles.push(cycle);
+      }
+      return;
+    }
+    visiting.push(node);
+    visitingSet.add(node);
+    for (const next of edges.get(node) ?? []) {
+      visit(next);
+    }
+    visiting.pop();
+    visitingSet.delete(node);
+    done.add(node);
+  }
+
+  for (const node of edges.keys()) {
+    visit(node);
+  }
+  return cycles;
+}
+
+// Issue #539: render the service-dependency graph as a Mermaid flowchart,
+// with any cycle's edges marked and listed below the diagram in text.
+function renderModuleGraph(edges, cycles) {
+  const modules = [...new Set([...edges.keys(), ...[...edges.values()].flatMap((set) => [...set])])].sort();
+  const cycleEdgeKeys = new Set();
+  for (const cycle of cycles) {
+    for (let i = 0; i < cycle.length - 1; i++) {
+      cycleEdgeKeys.add(`${cycle[i]}->${cycle[i + 1]}`);
+    }
+  }
+
+  const lines = [
+    '# Module dependency graph',
+    '',
+    'Generated from `backend/scripts/check-module-boundaries.mjs --graph` — do',
+    'not hand-edit. Regenerate with `npm run docs:module-graph` in `backend/`.',
+    '',
+    'Each edge is a module importing another module\'s `services/` — the only',
+    'sanctioned cross-module seam (AGENTS.md hard rule 4). An edge drawn with a',
+    'thick arrow is part of a cycle, listed below the diagram; a cycle is',
+    'surfaced here for visibility and does not fail this check.',
+    '',
+    '```mermaid',
+    'flowchart LR',
+  ];
+  for (const module of modules) {
+    lines.push(`    ${module}["${module}"]`);
+  }
+  for (const [from, tos] of edges) {
+    for (const to of [...tos].sort()) {
+      const arrow = cycleEdgeKeys.has(`${from}->${to}`) ? '==>' : '-->';
+      lines.push(`    ${from} ${arrow} ${to}`);
+    }
+  }
+  lines.push('```', '');
+
+  if (cycles.length > 0) {
+    lines.push('## Cycles');
+    lines.push('');
+    for (const cycle of cycles) {
+      lines.push(`- ${cycle.join(' -> ')}`);
+    }
+  } else {
+    lines.push('## Cycles', '', 'None found.');
+  }
+  lines.push('');
+
+  return lines.join('\n');
+}
+
+const args = process.argv.slice(2);
+const graphMode = args.includes('--graph');
+const checkMode = args.includes('--check');
+const GRAPH_OUT = path.resolve('..', 'docs', 'module-graph.md');
+
+if (graphMode) {
+  // Additive mode (issue #539): the boundary check below is unchanged and
+  // still runs; this only adds the graph write/check on top.
+  const moduleFiles = scanModuleFiles();
+  const edges = buildServiceDependencyGraph(moduleFiles);
+  const cycles = findCycles(edges);
+  const rendered = renderModuleGraph(edges, cycles);
+
+  if (checkMode) {
+    let current = '';
+    try {
+      current = fs.readFileSync(GRAPH_OUT, 'utf8');
+    } catch {
+      current = '';
+    }
+    if (current !== rendered) {
+      console.error(
+        'docs/module-graph.md is out of date. Run `npm run docs:module-graph` in backend/ and commit the result.',
+      );
+      process.exit(1);
+    }
+    console.log('docs/module-graph.md matches the generated graph.');
+    process.exit(0);
+  }
+
+  fs.writeFileSync(GRAPH_OUT, rendered);
+  console.log(`Wrote ${GRAPH_OUT} (${edges.size} modules with outgoing edges, ${cycles.length} cycle(s)).`);
+  process.exit(0);
+}
+
 const moduleFiles = scanModuleFiles();
 
 console.log(

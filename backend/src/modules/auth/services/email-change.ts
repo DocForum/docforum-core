@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../db/prisma-client';
 import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
+import { formatMessage, resolveLocale } from '../../../i18n';
 import * as auditService from '../../audit/services';
 import type { AuditActor } from '../../audit/services';
 import { findUserById, findUserByEmail } from '../repositories';
@@ -71,18 +72,21 @@ export async function requestEmailChange(
     });
   });
 
+  const locale = resolveLocale(user.locale);
+  const link = `${config.auth.emailVerification.landingUrl}?token=${encodeURIComponent(token)}`;
+
   // 1. Send verification link to new email address
   await sendEmail({
     to: newEmail,
-    subject: 'Confirm your new DocForum email address',
-    text: `Please confirm your email address change by visiting ${config.auth.emailVerification.landingUrl}?token=${encodeURIComponent(token)}`,
+    subject: formatMessage(locale, 'notifications.emailChange.confirm.subject'),
+    text: formatMessage(locale, 'notifications.emailChange.confirm.body', { link }),
   });
 
   // 2. Send notice to old email address
   await sendEmail({
     to: user.email,
-    subject: 'Security Alert: Email address change requested',
-    text: `A request was made to change the email address for your DocForum account to ${newEmail}. If you did not request this, please secure your account immediately.`,
+    subject: formatMessage(locale, 'notifications.emailChange.alert.subject'),
+    text: formatMessage(locale, 'notifications.emailChange.alert.body', { newEmail }),
   });
 
   return { message: 'Verification link sent to new email address and notice sent to current address.' };

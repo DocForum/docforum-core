@@ -40,6 +40,7 @@ const pg = new EmbeddedPostgres({
   password: 'docforum',
   port: PORT,
   persistent: false,
+  initdbFlags: ['--encoding=UTF8'],
 });
 
 const databaseUrl = `postgresql://docforum:docforum@localhost:${PORT}/docforum_consult_thread_test`;
@@ -87,6 +88,8 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
   let patientProfileId: string;
   let doctorProfileId: string;
+  let patientUserId: string;
+  let doctorUserId: string;
   let consultationId: string;
   let followUpId: string;
   let secondConsultationId: string;
@@ -132,11 +135,15 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
     await pg.start();
     await pg.createDatabase('docforum_consult_thread_test');
 
-    execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
-      cwd: BACKEND_ROOT,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdio: 'pipe',
-    });
+    execFileSync(
+      process.execPath,
+      [path.join(BACKEND_ROOT, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
+      {
+        cwd: BACKEND_ROOT,
+        env: { ...process.env, DATABASE_URL: databaseUrl },
+        stdio: 'pipe',
+      },
+    );
 
     // Set before the dynamic imports: config and PrismaClient read these at
     // import time.
@@ -165,6 +172,7 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
     const patient = await user('patient', 'patient');
     tokens.patient = patient.token;
+    patientUserId = patient.id;
     patientProfileId = (
       await prisma.patientProfile.create({ data: { userId: patient.id, fullName: 'Thread Patient' } })
     ).id;
@@ -175,6 +183,7 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
 
     const doctor = await user('doctor', 'doctor');
     tokens.doctor = doctor.token;
+    doctorUserId = doctor.id;
     doctorProfileId = (
       await prisma.doctorProfile.create({
         data: {
@@ -371,6 +380,28 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
       expect(badBase64.body.code).toBe('ATTACHMENT_INVALID_BASE64');
     });
 
+    it('reports zero quota usage before any attachment is uploaded and refuses anonymous callers', async () => {
+      expect((await request(app).get('/consultations/attachments/quota')).status).toBe(401);
+
+      const { config } = await import('../../src/config/index.js');
+      const res = await request(app)
+        .get('/consultations/attachments/quota')
+        .set(auth(tokens.otherPatient));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toEqual({
+        usedBytes: 0,
+        limitBytes: QUOTA_BYTES,
+        maxBytesPerFile: config.consultations.attachmentMaxBytes,
+        maxFilesPerMessage: config.consultations.attachmentMaxPerMessage,
+      });
+
+      const patientBefore = await request(app)
+        .get('/consultations/attachments/quota')
+        .set(auth(tokens.patient));
+      expect(patientBefore.status).toBe(200);
+      expect(patientBefore.body.usedBytes).toBe(0);
+    });
+
     it('stores the image without EXIF and never returns the object key', async () => {
       const jpeg = jpegWithPrivateMetadata();
       const res = await request(app)
@@ -395,6 +426,25 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
       expect(stored!.body.includes(Buffer.from('GPSLatitude'))).toBe(false);
       expect(stored!.body.includes(Buffer.from('secret comment'))).toBe(false);
       expect(stored!.body.length).toBeLessThan(jpeg.length);
+
+      const { config } = await import('../../src/config/index.js');
+      const after = await request(app)
+        .get('/consultations/attachments/quota')
+        .set(auth(tokens.patient));
+      expect(after.status).toBe(200);
+      expect(after.body).toEqual({
+        usedBytes: row.sizeBytes,
+        limitBytes: QUOTA_BYTES,
+        maxBytesPerFile: config.consultations.attachmentMaxBytes,
+        maxFilesPerMessage: config.consultations.attachmentMaxPerMessage,
+      });
+
+      // Caller-scoped: otherPatient's usage remains 0.
+      const otherAfter = await request(app)
+        .get('/consultations/attachments/quota')
+        .set(auth(tokens.otherPatient));
+      expect(otherAfter.status).toBe(200);
+      expect(otherAfter.body.usedBytes).toBe(0);
     });
 
     it('enforces the per-user storage quota', async () => {
@@ -663,6 +713,40 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
     });
   });
 
+  it('notifies the other thread participant and creates no dead-letter row (issue #446)', async () => {
+    const sent = await request(app)
+      .post(`/consultations/${consultationId}/messages`)
+      .set(auth(tokens.patient))
+      .send({ body: 'Any update?' });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    const messageId = sent.body.id as string;
+
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    const unregister = registerDomainEventHandlers();
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        const result = await jobs.dispatchOutboxOnce(100);
+        if (result.claimed === 0) break;
+      }
+    } finally {
+      unregister();
+    }
+
+    const notifications = await prisma.notification.findMany({ where: { type: 'consultation_message' } });
+    const matches = notifications.filter((n) => (n.payload as { messageId?: string }).messageId === messageId);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]!.userId).toBe(doctorUserId);
+    expect(matches[0]!.userId).not.toBe(patientUserId);
+    expect(matches[0]!.payload).toEqual({ consultationId, messageId });
+    expect(matches[0]!.sourceEventId).not.toBeNull();
+
+    const dead = await prisma.outboxEvent.findMany({
+      where: { type: 'consultation.message.created', status: 'dead' },
+    });
+    expect(dead).toHaveLength(0);
+  });
+
   describe('#61 thread closing', () => {
     it('refuses new messages once the configured window has passed', async () => {
       // Use the second consultation purely as an aged thread.
@@ -677,6 +761,36 @@ describe('async consultation thread, attachments, follow-ups and sign-off', () =
         .send({ body: 'one more question' });
       expect(res.status).toBe(409);
       expect(res.body.code).toBe('CONSULTATION_THREAD_CLOSED');
+    });
+
+    // Issue #494: once Appointment.completedAt exists, it anchors the
+    // window, not Consultation.createdAt — a consultation row that looks
+    // old by its own createdAt stays open if its appointment completed
+    // recently.
+    it('anchors the closing window on Appointment.completedAt when present, not Consultation.createdAt', async () => {
+      const consultation = await prisma.consultation.findUniqueOrThrow({ where: { id: secondConsultationId } });
+      await prisma.appointment.update({
+        where: { id: consultation.appointmentId },
+        data: { completedAt: new Date() },
+      });
+
+      const res = await request(app)
+        .post(`/consultations/${secondConsultationId}/messages`)
+        .set(auth(tokens.patient))
+        .send({ body: 'thread should still be open' });
+      expect(res.status).toBe(201);
+
+      // An old completedAt still closes the thread, same rule, new anchor.
+      await prisma.appointment.update({
+        where: { id: consultation.appointmentId },
+        data: { completedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
+      });
+      const aged = await request(app)
+        .post(`/consultations/${secondConsultationId}/messages`)
+        .set(auth(tokens.patient))
+        .send({ body: 'thread should be closed now' });
+      expect(aged.status).toBe(409);
+      expect(aged.body.code).toBe('CONSULTATION_THREAD_CLOSED');
     });
   });
 });

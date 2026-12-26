@@ -243,6 +243,150 @@ describe('facility price lists and intent pricing (issue #127)', () => {
     expect(await prisma.labOrder.count()).toBe(before);
   });
 
+  it('sorts eligible facilities by price ascending, price-on-request last, ties broken by distance then id (issue #523)', async () => {
+    // A second, third lab facility so "cheapest N" is a real ordering
+    // question, not just "the one facility with a price".
+    const midUser = await prisma.user.create({
+      data: { email: `prices-mid-${runId}@example.com`, passwordHash: 'unused', role: 'facility' },
+    });
+    const midActor = { userId: midUser.id, role: 'facility' as const, requestId: null };
+    const midFacility = await prisma.facilityProfile.create({
+      data: { userId: midUser.id, name: 'Bbb Mid Lab', type: 'lab' },
+    });
+    await prisma.facilityCapability.create({
+      data: { facilityProfileId: midFacility.id, capabilityType: 'lab_test', detail: null },
+    });
+    const unpricedUser = await prisma.user.create({
+      data: { email: `prices-unpriced-${runId}@example.com`, passwordHash: 'unused', role: 'facility' },
+    });
+    const unpricedFacility = await prisma.facilityProfile.create({
+      data: { userId: unpricedUser.id, name: 'Ccc Unpriced Lab', type: 'lab' },
+    });
+    await prisma.facilityCapability.create({
+      data: { facilityProfileId: unpricedFacility.id, capabilityType: 'lab_test', detail: null },
+    });
+
+    // `facilityId` ("Aaa Prices Lab") is at 30_000_000 from the earlier
+    // test; give the mid facility a cheaper price for a fresh item so this
+    // test doesn't depend on history order.
+    await facilitiesService.createPriceVersion(midActor, midFacility.id, {
+      catalogItemCode: 'sort-panel',
+      amount: '10000000',
+      effectiveFrom: new Date(Date.now() - MINUTE).toISOString(),
+    });
+    await publish({ catalogItemCode: 'sort-panel', amount: '30000000' });
+
+    const sorted = await facilitiesService.listEligibleFacilities({
+      type: 'lab',
+      catalogItemCode: 'sort-panel',
+      sort: 'price',
+    });
+    const byId = new Map(sorted.map((row, index) => [row.facilityId, index]));
+    expect(byId.get(midFacility.id)!).toBeLessThan(byId.get(facilityId)!);
+    expect(byId.get(facilityId)!).toBeLessThan(byId.get(unpricedFacility.id)!);
+    const unpricedRow = sorted.find((row) => row.facilityId === unpricedFacility.id);
+    expect(unpricedRow?.priceOnRequest).toBe(true);
+    expect(unpricedRow?.price).toBeNull();
+    const midRow = sorted.find((row) => row.facilityId === midFacility.id);
+    expect(midRow?.price?.amount).toBe(10_000_000n);
+
+    // `limit` returns the cheapest N, not the nearest N re-sorted: with a
+    // limit of 1, only the cheapest (mid) facility comes back.
+    const cheapestOne = await facilitiesService.listEligibleFacilities({
+      type: 'lab',
+      catalogItemCode: 'sort-panel',
+      sort: 'price',
+      limit: 1,
+    });
+    expect(cheapestOne).toHaveLength(1);
+    expect(cheapestOne[0].facilityId).toBe(midFacility.id);
+  });
+
+  it('rejects sort=price without a catalogItemCode', async () => {
+    await expect(
+      facilitiesService.listEligibleFacilities({ type: 'lab', sort: 'price' }),
+    ).rejects.toMatchObject({ status: 400, code: 'SORT_PRICE_REQUIRES_CATALOG_ITEM' });
+  });
+
+  // Issue #372: bulk CSV import of price lists.
+  describe('bulk CSV import', () => {
+    const when = () => new Date(Date.now() - 3 * MINUTE).toISOString();
+    const header = 'catalogItemCode,asset,amount,effectiveFrom';
+
+    it('imports every valid row in one transaction, appends versions, and audits once', async () => {
+      const csv = [
+        header,
+        `bulk-a-${runId},native,1000000,${when()}`,
+        `bulk-b-${runId},native,2000000,${when()}`,
+      ].join('\n');
+      const result = await facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv });
+      expect(result.dryRun).toBe(false);
+      expect(result.rowCount).toBe(2);
+      expect(result.prices).toHaveLength(2);
+
+      const stored = await prisma.facilityPrice.findMany({
+        where: { catalogItemCode: { in: [`bulk-a-${runId}`, `bulk-b-${runId}`] } },
+      });
+      expect(stored).toHaveLength(2);
+      const audit = await prisma.auditEvent.findFirst({
+        where: { entityType: 'FacilityPrice', entityId: facilityId, action: 'facility_price.bulk_imported' },
+      });
+      expect(audit).not.toBeNull();
+      expect((audit?.metadata as { rowCount?: number } | null)?.rowCount).toBe(2);
+    });
+
+    it('validates without writing when dryRun=true', async () => {
+      const before = await prisma.facilityPrice.count();
+      const csv = [header, `bulk-dry-${runId},native,3000000,${when()}`].join('\n');
+      const result = await facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv, dryRun: true });
+      expect(result).toEqual({ dryRun: true, rowCount: 1, prices: [] });
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+
+    it('returns per-row errors for bad rows and writes nothing', async () => {
+      const before = await prisma.facilityPrice.count();
+      const csv = [
+        header,
+        `bulk-bad-${runId},native,4000000,${when()}`,
+        `bulk-bad-${runId},native,1.5,${when()}`,
+        `bulk-bad-${runId},native,1e7,${when()}`,
+      ].join('\n');
+      const error = await facilitiesService
+        .bulkImportPriceVersions(ownerActor, facilityId, { csv })
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ status: 400, code: 'VALIDATION_FAILED' });
+      const details = (error as { details?: { errors?: Array<{ row: number }> } }).details;
+      expect(details?.errors?.map((entry) => entry.row)).toEqual([3, 4]);
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+
+    it('rejects duplicate effective times, within the CSV or against existing rows, atomically', async () => {
+      const duplicateWhen = when();
+      const withinCsv = [
+        header,
+        `bulk-dup-${runId},native,5000000,${duplicateWhen}`,
+        `bulk-dup-${runId},native,6000000,${duplicateWhen}`,
+      ].join('\n');
+      const perRowError = await facilitiesService
+        .bulkImportPriceVersions(ownerActor, facilityId, { csv: withinCsv })
+        .catch((caught: unknown) => caught);
+      expect(perRowError).toMatchObject({ status: 400, code: 'VALIDATION_FAILED' });
+
+      await publish({ catalogItemCode: `bulk-conflict-${runId}`, effectiveFrom: duplicateWhen });
+      const before = await prisma.facilityPrice.count();
+      const againstExisting = [
+        header,
+        `bulk-ok-${runId},native,7000000,${duplicateWhen}`,
+        `bulk-conflict-${runId},native,8000000,${duplicateWhen}`,
+      ].join('\n');
+      await expect(
+        facilitiesService.bulkImportPriceVersions(ownerActor, facilityId, { csv: againstExisting }),
+      ).rejects.toMatchObject({ status: 409, code: 'PRICE_EFFECTIVE_FROM_CONFLICT' });
+      // The first row did not sneak in: the whole import rolled back.
+      expect(await prisma.facilityPrice.count()).toBe(before);
+    });
+  });
+
   it('still supports an explicit amount (legacy manual pricing) with no catalog code', async () => {
     const order = await ordersService.issueLabOrder(doctorActor, {
       consultationId,

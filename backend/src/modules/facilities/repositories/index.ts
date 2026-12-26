@@ -8,6 +8,7 @@
 // never echoed back.
 import { prisma } from '../../../db/prisma-client';
 import { Prisma } from '@prisma/client';
+import type { OpeningHours } from '../opening-hours';
 import type { CapabilityType, FacilityType } from '@prisma/client';
 
 /** Any Prisma client: the shared one, or a transaction's. */
@@ -91,12 +92,41 @@ export function createPriceVersion(
   return db.facilityPrice.create({ data });
 }
 
+/** Appends many price versions in one statement (issue #372). Callers own the
+ * transaction so the whole import is all-or-nothing. */
+export function createPriceVersions(
+  db: Db,
+  facilityId: string,
+  rows: Array<{
+    catalogItemCode: string;
+    asset: string;
+    amount: bigint;
+    effectiveFrom: Date;
+  }>,
+) {
+  return db.facilityPrice.createManyAndReturn({
+    data: rows.map((row) => ({ facilityId, ...row })),
+  });
+}
+
 /** Conditional update for facility profile fields (issue #319).
  * Returns the updated row or null on a version conflict. */
 export function updateFacilityProfile(
   id: string,
   version: number,
-  data: { name?: string; address?: string; latitude?: number; longitude?: number },
+  data: {
+    name?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+    openingHours?: OpeningHours | null;
+    timeZone?: string | null;
+    contactPhone?: string | null;
+    stepFreeAccess?: boolean | null;
+    accessibleToilet?: boolean | null;
+    accessibleParking?: boolean | null;
+    hearingLoop?: boolean | null;
+  },
   db: Db = prisma,
 ) {
   return db.facilityProfile
@@ -107,6 +137,20 @@ export function updateFacilityProfile(
         ...(data.address !== undefined ? { address: data.address } : {}),
         ...(data.latitude !== undefined ? { latitude: data.latitude } : {}),
         ...(data.longitude !== undefined ? { longitude: data.longitude } : {}),
+        ...(data.openingHours !== undefined
+          ? {
+              openingHours:
+                data.openingHours === null
+                  ? Prisma.DbNull
+                  : (data.openingHours as unknown as Prisma.InputJsonValue),
+            }
+          : {}),
+        ...(data.timeZone !== undefined ? { timeZone: data.timeZone } : {}),
+        ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone } : {}),
+        ...(data.stepFreeAccess !== undefined ? { stepFreeAccess: data.stepFreeAccess } : {}),
+        ...(data.accessibleToilet !== undefined ? { accessibleToilet: data.accessibleToilet } : {}),
+        ...(data.accessibleParking !== undefined ? { accessibleParking: data.accessibleParking } : {}),
+        ...(data.hearingLoop !== undefined ? { hearingLoop: data.hearingLoop } : {}),
         version: { increment: 1 },
       },
     })
@@ -144,6 +188,19 @@ export interface EligibleFacilityRow {
   type: FacilityType;
   address: string | null;
   distanceKm: number | null;
+  openingHours: unknown;
+  timeZone: string | null;
+  contactPhone: string | null;
+  stepFreeAccess: boolean | null;
+  accessibleToilet: boolean | null;
+  accessibleParking: boolean | null;
+  hearingLoop: boolean | null;
+  /** Populated only when `filters.price` is set (sort=price, issue #523) —
+   * the price resolved in the same query, used both to order and to avoid a
+   * second round trip for the rows this query already priced. */
+  priceAmount: bigint | null;
+  priceRetired: boolean | null;
+  priceEffectiveFrom: Date | null;
 }
 
 export interface EligibleFacilityFilters {
@@ -156,7 +213,31 @@ export interface EligibleFacilityFilters {
   /** Patient's query point — bind parameters only, never stored (issue #74). */
   near?: { lat: number; lng: number };
   radiusKm?: number;
-  limit: number;
+  /** Omitted only by the service's openNow path, which filters in memory
+   * before applying the caller's limit to avoid truncating open facilities. */
+  limit?: number;
+  /** Issue #526: case-insensitive substring match on `name`, trigram-indexed
+   * (`FacilityProfile_name_trgm_idx`). Already trimmed/length-checked by the
+   * validation layer; `%`/`_` are escaped here so a literal search string
+   * can't be read as an ILIKE wildcard. */
+  q?: string;
+  /** Issue #523: `price` sorts ascending with price-on-request facilities
+   * last, ties broken by distance then id — `distance` (default) is
+   * unchanged pre-existing behavior. */
+  sort?: 'distance' | 'price';
+  /** Required together with `sort: 'price'` — a single catalogItemCode+asset
+   * pair (prices in different assets aren't comparable) resolved in the same
+   * query so `limit` returns the cheapest N, not the nearest N re-sorted. */
+  price?: { catalogItemCode: string; asset: string; at: Date };
+  /** Issue #521: require each of these accessibility columns to be exactly
+   * `true` — `null` ("unknown") and `false` both fail the filter. */
+  accessible?: ('stepFreeAccess' | 'accessibleToilet' | 'accessibleParking' | 'hearingLoop')[];
+}
+
+/** Escapes `\`, `%` and `_` so a caller-supplied substring is matched
+ * literally under `ILIKE ... ESCAPE '\'` rather than as wildcards. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 /** Mean km per degree of latitude — slightly less than the equatorial
@@ -209,17 +290,83 @@ export function listEligibleFacilityProfiles(
     )
   )`;
 
+  // Issue #526: an optional case-insensitive substring match on the name,
+  // backed by the trigram GIN index. Applied as a plain AND alongside type/
+  // capability — it narrows the qualification filter, never widens it, so a
+  // name match can never surface a facility that fails closed on capability
+  // (issue #14's fail-closed guarantee is unaffected).
+  const nameFilter = filters.q === undefined
+    ? Prisma.empty
+    : Prisma.sql`AND fp."name" ILIKE ${'%' + escapeLikePattern(filters.q) + '%'} ESCAPE '\\'`;
+
+  const limitFilter = filters.limit === undefined ? Prisma.empty : Prisma.sql`LIMIT ${filters.limit}`;
+
+  // Issue #523: when sorting by price, the price in force is resolved in
+  // this same query (a LEFT JOIN LATERAL mirroring `selectCurrentPrice`'s
+  // "latest effectiveFrom <= at" rule) so the ORDER BY/LIMIT below operate on
+  // the true cheapest-first order, not a re-sort of an already distance-
+  // limited page.
+  const price = filters.sort === 'price' ? filters.price : undefined;
+  const priceJoin = price === undefined
+    ? Prisma.empty
+    : Prisma.sql`LEFT JOIN LATERAL (
+        SELECT fpr."amount", fpr."retired", fpr."effectiveFrom"
+        FROM "FacilityPrice" fpr
+        WHERE fpr."facilityId" = fp."id"
+          AND fpr."catalogItemCode" = ${price.catalogItemCode}
+          AND fpr."asset" = ${price.asset}
+          AND fpr."effectiveFrom" <= ${price.at}::timestamptz
+        ORDER BY fpr."effectiveFrom" DESC
+        LIMIT 1
+      ) price ON true`;
+  const priceSelect = price === undefined
+    ? Prisma.sql`NULL::bigint AS "priceAmount", NULL::boolean AS "priceRetired", NULL::timestamp AS "priceEffectiveFrom"`
+    : Prisma.sql`price."amount" AS "priceAmount", price."retired" AS "priceRetired", price."effectiveFrom" AS "priceEffectiveFrom"`;
+  // Price-on-request (no row, or the current row is a retirement) sorts
+  // last; among priced facilities, cheapest first; ties broken by distance
+  // then id, so the order is fully deterministic for pagination/limit.
+  const priceOrderBy = Prisma.sql`("priceAmount" IS NULL OR "priceRetired") ASC, "priceAmount" ASC, "distanceKm" ASC NULLS LAST, "id" ASC`;
+
+  // Issue #521: each requested attribute must be exactly TRUE — a plain
+  // column reference, not `IS NOT DISTINCT FROM`, so NULL ("unknown") and
+  // FALSE both fail to match, same as the Postgres boolean column semantics
+  // already in use elsewhere in this query.
+  const accessibleFilter = (filters.accessible ?? []).length === 0
+    ? Prisma.empty
+    : Prisma.join(
+        (filters.accessible ?? []).map((column) => Prisma.sql`AND fp.${Prisma.raw(`"${column}"`)} = TRUE`),
+        ' ',
+      );
+
   if (!filters.near) {
+    const orderBy = price === undefined ? Prisma.sql`"name" ASC` : priceOrderBy;
+    // Wrapped in a CTE (not a plain SELECT ... ORDER BY) on purpose: Postgres
+    // only resolves a bare output-column alias in ORDER BY (e.g. a lone
+    // `"distanceKm"`), not one used inside a larger expression like
+    // `("priceAmount" IS NULL OR "priceRetired")` — there it looks for an
+    // *input* column instead and fails with "column does not exist" (42703),
+    // since "priceAmount" is just this query's own output alias, not a real
+    // column of fp/u/price. Once this is a derived table ("qualified"), its
+    // output columns become genuine input columns of the outer SELECT, so
+    // the same ORDER BY expression resolves correctly either way.
     return prisma.$queryRaw<EligibleFacilityRow[]>(Prisma.sql`
-      SELECT
-        fp."id", fp."name", fp."type"::text AS "type", fp."address",
-        NULL::float8 AS "distanceKm"
-      FROM "FacilityProfile" fp
-      JOIN "User" u ON u."id" = fp."userId"
-      WHERE u."deactivatedAt" IS NULL
-        AND ${typeFilter} AND ${capabilityFilter}
-      ORDER BY fp."name" ASC
-      LIMIT ${filters.limit}
+      WITH qualified AS (
+        SELECT
+          fp."id", fp."name", fp."type"::text AS "type", fp."address",
+          NULL::float8 AS "distanceKm", fp."openingHours", fp."timeZone",
+          fp."contactPhone", fp."stepFreeAccess", fp."accessibleToilet",
+          fp."accessibleParking", fp."hearingLoop",
+          ${priceSelect}
+        FROM "FacilityProfile" fp
+        JOIN "User" u ON u."id" = fp."userId"
+        ${priceJoin}
+        WHERE u."deactivatedAt" IS NULL
+          AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+          ${accessibleFilter}
+      )
+      SELECT * FROM qualified
+      ORDER BY ${orderBy}
+      ${limitFilter}
     `);
   }
 
@@ -254,6 +401,8 @@ export function listEligibleFacilityProfiles(
   const radiusFilter =
     radiusKm === null ? Prisma.empty : Prisma.sql`WHERE "distanceKm" IS NULL OR "distanceKm" <= ${radiusKm}::float8`;
 
+  const nearOrderBy = price === undefined ? Prisma.sql`"distanceKm" ASC NULLS LAST, "name" ASC` : priceOrderBy;
+
   return prisma.$queryRaw<EligibleFacilityRow[]>(Prisma.sql`
     WITH scored AS (
       SELECT
@@ -265,17 +414,22 @@ export function listEligibleFacilityProfiles(
             + cos(radians(${lat}::float8)) * cos(radians(fp."latitude"))
               * power(sin(radians(fp."longitude" - ${lng}::float8) / 2), 2)
           )))
-        END AS "distanceKm"
+        END AS "distanceKm",
+        fp."openingHours", fp."timeZone", fp."contactPhone", fp."stepFreeAccess",
+        fp."accessibleToilet", fp."accessibleParking", fp."hearingLoop",
+        ${priceSelect}
       FROM "FacilityProfile" fp
       JOIN "User" u ON u."id" = fp."userId"
+      ${priceJoin}
       WHERE u."deactivatedAt" IS NULL
-        AND ${typeFilter} AND ${capabilityFilter}
+        AND ${typeFilter} AND ${capabilityFilter} ${nameFilter}
+        ${accessibleFilter}
       ${boxFilter}
     )
     SELECT * FROM scored
     ${radiusFilter}
-    ORDER BY "distanceKm" ASC NULLS LAST, "name" ASC
-    LIMIT ${filters.limit}
+    ORDER BY ${nearOrderBy}
+    ${limitFilter}
   `);
 }
 
@@ -295,7 +449,7 @@ export function createFacilityUser(
 
 export function createFacilityProfile(
   db: Db,
-  data: { userId: string; name: string; type: FacilityType },
+  data: { userId: string; name: string; type: FacilityType; contactPhone?: string },
 ) {
   return db.facilityProfile.create({ data });
 }

@@ -61,11 +61,12 @@ describe('security response headers', () => {
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
-  it('sets the headers on a public route', async () => {
+  it('sets the headers on a public route with cache control for public reference data', async () => {
     const res = await request(app).get('/specialties');
     expect(res.status).toBe(200);
     expectBaselineHeaders(res.headers);
-    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(res.headers.etag).toBeDefined();
   });
 
   it('sets the headers, including no-store, on an authenticated route', async () => {
@@ -87,17 +88,28 @@ describe('security response headers', () => {
     const res = await request(app).get(`/no-such-route-${runId}`);
     expect(res.status).toBe(404);
     expect(res.headers['content-type']).toMatch(/application\/json/);
-    expect(res.body).toEqual({ code: 'ROUTE_NOT_FOUND', message: 'Not found.' });
+    expect(res.body).toEqual({ code: 'ROUTE_NOT_FOUND', message: 'Not found.', requestId: expect.any(String) });
     expectBaselineHeaders(res.headers);
   });
 
-  it('sets the headers on a CORS preflight', async () => {
+  it('sets the headers on a CORS preflight from allowed origin', async () => {
     const res = await request(app)
       .options('/doctors/me')
       .set('Origin', 'http://localhost:5173')
       .set('Access-Control-Request-Method', 'GET');
     expect(res.status).toBeLessThan(300);
     expectBaselineHeaders(res.headers);
+    expect(res.headers['access-control-max-age']).toBe('600');
+  });
+
+  it('does not set Access-Control-Max-Age on preflight from disallowed origin', async () => {
+    const res = await request(app)
+      .options('/doctors/me')
+      .set('Origin', 'http://evil.example.com')
+      .set('Access-Control-Request-Method', 'GET');
+    expect(res.status).toBeLessThan(300);
+    expectBaselineHeaders(res.headers);
+    expect(res.headers['access-control-max-age']).toBeUndefined();
   });
 
   it('keeps a route-specific Cache-Control (SSE) and still streams', async () => {
@@ -127,5 +139,19 @@ describe('security response headers', () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('returns 304 when If-None-Match matches on specialties', async () => {
+    const res = await request(app).get('/specialties');
+    const etag = res.headers.etag;
+    const thirdRes = await request(app).get('/specialties').set('If-None-Match', etag);
+    expect(thirdRes.status).toBe(304);
+  });
+
+  it('returns 304 when If-None-Match matches on symptoms', async () => {
+    const res = await request(app).get('/symptoms');
+    const etag = res.headers.etag;
+    const thirdRes = await request(app).get('/symptoms').set('If-None-Match', etag);
+    expect(thirdRes.status).toBe(304);
   });
 });

@@ -132,5 +132,6 @@ describe('structured logging redaction', () => {
     expect(REDACT_PATHS).toContain('password');
     expect(REDACT_PATHS).toContain('token');
     expect(REDACT_PATHS).toContain('intakeNotes');
+    expect(REDACT_PATHS).toContain('phone');
   });
 });

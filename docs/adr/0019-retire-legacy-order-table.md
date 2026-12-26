@@ -63,6 +63,15 @@ routes and the order-expiry job over, and stop creating new `Order` rows
 (the legacy create routes answer `410 Gone`). The patient and facility UIs in
 docforum-web switch to the new routes first.
 
+**Progress (2026-12-21, issue #515 — Phase B part 1):** `FulfillmentRecord`
+now has nullable `confirmedAt`; `POST /pharmacy-orders/fulfillments/:id/confirm-receipt`
+lets the owning patient or active guardian confirm a fulfilled record once
+(conditional UPDATE, `ORDER_CONFIRMATION_WINDOW_HOURS`), and the
+order-expiry job auto-confirms expired records with a system actor. Both
+paths write `fulfillment.receipt_confirmed` to the one `AuditEvent` trail.
+The legacy `Order` confirm routes are intentionally untouched. Disputes on
+`FulfillmentRecord`, the `410 Gone` switch and the UI cutover remain open.
+
 **Phase C — migrate and drop**  
 Copy each legacy `Order` with its proofs and disputes into the new model
 where a matching `Prescription` / `LabOrder` exists, and into an archived,

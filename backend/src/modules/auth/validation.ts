@@ -119,3 +119,16 @@ export const requestEmailChangeSchema = z.object({
 export const confirmEmailChangeSchema = z.object({
   token: z.string().min(1, 'token is required to confirm an email change.'),
 });
+
+// Phase 9, issue #468 — change the preferred language.
+// The supported list lives in the i18n module; the service checks the value
+// against it and answers `400 UNSUPPORTED_LOCALE` (a dedicated code, rather
+// than the generic `VALIDATION_FAILED`) for anything else.
+export const updateLocaleSchema = z.object({
+  locale: z.string().trim().min(1, 'locale is required.'),
+});
+
+// Phase 6, issue #450 — set or clear the caller's phone number.
+export const updatePhoneSchema = z.object({
+  phone: z.union([z.string(), z.null()]),
+});

@@ -37,7 +37,7 @@ export async function getDoctorProfileIdForCalendarFeedToken(token: string) {
 export async function updateMyDoctorProfile(
   userId: string,
   version: number,
-  input: { fullName?: string; timeZone?: string },
+  input: { fullName?: string; timeZone?: string; acceptingNewBookings?: boolean; languages?: string[] },
 ) {
   const current = await getMyDoctorProfile(userId);
   const profile = await doctorsRepo.updateDoctorProfile(current.id, version, input);
@@ -45,14 +45,31 @@ export async function updateMyDoctorProfile(
   return profile;
 }
 
-export function listSpecialties(options: { includeRetired?: boolean } = {}) {
-  return doctorsRepo.findSpecialties(options);
+/**
+ * Issue #366: public list can include each specialty's verified-doctor count
+ * (one grouped query) and filter out empty specialties with `nonEmpty`.
+ */
+export async function listSpecialties(
+  options: { includeRetired?: boolean; withVerifiedDoctorCount?: boolean; nonEmpty?: boolean } = {},
+): Promise<Array<{ id: string; name: string; slug: string; isRetired: boolean; verifiedDoctorCount?: number }>> {
+  const specialties: Array<{ id: string; name: string; slug: string; isRetired: boolean; verifiedDoctorCount?: number }> =
+    await doctorsRepo.findSpecialties(options);
+  if (!options.withVerifiedDoctorCount && !options.nonEmpty) return specialties;
+
+  const counts = await doctorsRepo.countVerifiedDoctorsBySpecialty(specialties.map((specialty) => specialty.id));
+  const countBySpecialty = new Map(counts.map((row) => [row.specialtyId, row._count._all]));
+  const withCounts = specialties.map((specialty) => ({
+    ...specialty,
+    verifiedDoctorCount: countBySpecialty.get(specialty.id) ?? 0,
+  }));
+  return options.nonEmpty ? withCounts.filter((specialty) => specialty.verifiedDoctorCount > 0) : withCounts;
 }
 
 export async function listPublicDoctors(input: {
   specialty?: string;
   q?: string;
   symptom?: string;
+  language?: string;
   limit: number;
   cursor?: string;
   availableBefore?: Date;
@@ -89,6 +106,7 @@ export async function listPublicDoctors(input: {
     }
     ranked = await doctorsRepo.searchVerifiedDoctorIdsForSymptom({
       symptomId: symptom.id,
+      language: input.language ?? null,
       cursor: input.cursor ?? null,
       take: input.limit + 1,
       doctorIds: eligibleDoctorIds,
@@ -100,6 +118,7 @@ export async function listPublicDoctors(input: {
     ranked = await doctorsRepo.searchVerifiedDoctorIds({
       query: input.q ?? null,
       specialtySlug: input.specialty ?? null,
+      language: input.language ?? null,
       cursor: input.cursor ?? null,
       take: input.limit + 1,
       doctorIds: eligibleDoctorIds,
@@ -122,6 +141,7 @@ export async function listPublicDoctors(input: {
         id: doctor.id,
         fullName: doctor.fullName,
         specialties: doctor.specialties.map((assignment) => assignment.specialty),
+        languages: doctor.languages,
         nextAvailableAt: nextSlot ? nextSlot.toISOString() : null,
       }];
     }),
@@ -142,6 +162,8 @@ export async function getPublicDoctor(doctorProfileId: string) {
     id: doctor.id,
     fullName: doctor.fullName,
     specialties: doctor.specialties.map((assignment) => assignment.specialty),
+    languages: doctor.languages,
+    acceptingNewBookings: doctor.acceptingNewBookings,
     nextAvailableAt: nextSlot ? nextSlot.toISOString() : null,
   };
 }
@@ -288,11 +310,29 @@ export async function assertDoctorActive(doctorProfileId: string, db?: DbClient)
   return profile;
 }
 
+/**
+ * Issue #495: refuses direct booking of a doctor who has paused new
+ * bookings. Callers (appointments/services bookSlot) check this BEFORE
+ * claiming the slot, inside the same transaction as the claim — so the
+ * refusal never weakens the DB-level slot-claim guarantee, it only adds an
+ * earlier, cheaper exit. Explicit (named-doctor) referrals, follow-up
+ * bookings and rescheduling an existing appointment with the same doctor do
+ * NOT go through this check — see docs.d/495-doctor-pause-new-bookings.md
+ * for which paths are, and are not, affected.
+ */
+export async function assertAcceptingNewBookings(doctorProfileId: string, db: DbClient = prisma) {
+  const profile = await getDoctorProfileById(doctorProfileId, db);
+  if (!profile.acceptingNewBookings) {
+    throw new HttpError('DOCTOR_NOT_ACCEPTING_NEW_BOOKINGS', 'This doctor is not currently accepting new bookings.');
+  }
+  return profile;
+}
+
 /** Throws 422 when `specialtyId` names no specialty in the catalog. Lets
  * callers (referral creation, issue #334) give a specific message instead of
  * relying on a foreign-key failure or a misleading downstream error. */
-export async function assertSpecialtyExists(specialtyId: string) {
-  const specialty = await doctorsRepo.findSpecialtyById(specialtyId);
+export async function assertSpecialtyExists(specialtyId: string, db: DbClient = prisma) {
+  const specialty = await doctorsRepo.findSpecialtyById(specialtyId, db);
   if (!specialty) {
     throw new HttpError('SPECIALTY_NOT_FOUND', 'The target specialty does not exist.');
   }
@@ -301,8 +341,8 @@ export async function assertSpecialtyExists(specialtyId: string) {
 
 /** Doctor's specialty ids — used by referral creation to denormalise the
  * target specialty onto the referral for the loop guard. */
-export async function listDoctorSpecialtyIds(doctorProfileId: string) {
-  const specialties = await doctorsRepo.findDoctorSpecialties(doctorProfileId);
+export async function listDoctorSpecialtyIds(doctorProfileId: string, db: DbClient = prisma) {
+  const specialties = await doctorsRepo.findDoctorSpecialties(doctorProfileId, db);
   return specialties.map((link) => link.specialtyId);
 }
 
@@ -315,8 +355,12 @@ export async function listDoctorSpecialtyIds(doctorProfileId: string) {
  * only owns the definition of eligibility, so the manual and routed
  * paths cannot drift apart.
  */
-export async function listEligibleReferralTargets(specialtyId: string, excludeDoctorProfileIds: string[] = []) {
-  const rows = await doctorsRepo.findEligibleDoctorsForSpecialty(specialtyId, excludeDoctorProfileIds);
+export async function listEligibleReferralTargets(
+  specialtyId: string,
+  excludeDoctorProfileIds: string[] = [],
+  db: DbClient = prisma,
+) {
+  const rows = await doctorsRepo.findEligibleDoctorsForSpecialty(specialtyId, excludeDoctorProfileIds, db);
   return rows.map((row) => row.doctorProfileId);
 }
 
@@ -392,6 +436,7 @@ export interface VerificationQueueItem {
   ageSeconds: number;
   isDeactivated: boolean;
   deactivated: boolean;
+  acceptingNewBookings: boolean;
 }
 
 export function encodeQueueCursor(item: { createdAt: Date | string; id: string }): string {
@@ -453,6 +498,7 @@ export async function getVerificationQueue(filters: VerificationQueueFilters) {
       ageSeconds,
       isDeactivated,
       deactivated: isDeactivated,
+      acceptingNewBookings: p.acceptingNewBookings,
       _sortDate: p.createdAt,
     };
   });
@@ -480,6 +526,7 @@ export async function getVerificationQueue(filters: VerificationQueueFilters) {
       ageSeconds,
       isDeactivated,
       deactivated: isDeactivated,
+      acceptingNewBookings: s.doctorProfile.acceptingNewBookings,
       _sortDate: s.createdAt,
     };
   });

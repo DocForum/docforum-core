@@ -14,6 +14,7 @@ export interface MedicationRow {
   form: string;
   route: string;
   externalCode: string | null;
+  retiredAt?: Date | null;
 }
 
 export function findById(id: string, db: DbClient = prisma) {
@@ -43,10 +44,56 @@ export function searchByGenericName(query: string, limit: number, db: DbClient =
   return db.$queryRaw<MedicationRow[]>`
     SELECT id, "genericName", strength, form, route, "externalCode"
     FROM "Medication"
-    WHERE "genericName" ILIKE ${pattern}
+    WHERE "genericName" ILIKE ${pattern} AND "retiredAt" IS NULL
     ORDER BY similarity("genericName", ${query}) DESC, "genericName" ASC, strength ASC, form ASC
     LIMIT ${limit}
   `;
+}
+
+// --- Admin catalog management (issue #517) ---------------------------------
+
+export function findByNaturalKey(
+  input: { genericName: string; strength: string; form: string; route: string },
+  excludeId?: string,
+  db: DbClient = prisma,
+) {
+  return db.medication.findFirst({
+    where: {
+      genericName: input.genericName,
+      strength: input.strength,
+      form: input.form,
+      route: input.route,
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+  });
+}
+
+export function createMedication(
+  data: {
+    genericName: string;
+    strength: string;
+    form: string;
+    route: string;
+    externalCode: string | null;
+  },
+  db: DbClient = prisma,
+) {
+  return db.medication.create({ data });
+}
+
+export function updateMedication(
+  id: string,
+  data: {
+    genericName?: string;
+    strength?: string;
+    form?: string;
+    route?: string;
+    externalCode?: string | null;
+    retiredAt?: Date | null;
+  },
+  db: DbClient = prisma,
+) {
+  return db.medication.update({ where: { id }, data });
 }
 
 export interface UpsertMedicationInput {
@@ -63,6 +110,12 @@ export interface UpsertMedicationInput {
  * natural key (generic name + strength + form + route). Re-running an import
  * updates the catalog row in place; it never touches a `PrescriptionItem`,
  * which stores its own snapshot.
+ *
+ * Issue #517: `update` deliberately never mentions `retiredAt`. Prisma only
+ * writes the columns named in `data`, so a re-import leaves a retired row's
+ * `retiredAt` exactly as an admin set it — the importer can correct a
+ * retired drug's fields without silently un-retiring it. See
+ * `tests/integration/medications.test.mts` ("re-import does not un-retire").
  */
 export function upsertMedication(input: UpsertMedicationInput) {
   if (input.externalCode) {

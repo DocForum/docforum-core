@@ -1,0 +1,4 @@
+[
+  { "genericName": "Lisinopril", "strength": "10 mg", "form": "tablet", "route": "oral", "externalCode": "NDC-FIXTURE-LISI" },
+  { "genericName": "Atorvastatin", "strength": "20 mg", "form": "tablet", "route": "oral", "externalCode": "NDC-FIXTURE-ATOR" }
+]

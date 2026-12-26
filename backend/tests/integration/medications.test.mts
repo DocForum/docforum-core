@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import jwt from 'jsonwebtoken';
 import EmbeddedPostgres from 'embedded-postgres';
 import { shiftSlotToPast } from './helpers/fixtures.mjs';
 
@@ -54,6 +55,7 @@ describe('issue #69: medication catalog and structured prescription items', () =
   let app: App;
   let prisma: Prisma;
 
+  let adminToken: string;
   let doctorToken: string;
   let doctorProfileId: string;
   let patientToken: string;
@@ -99,6 +101,11 @@ describe('issue #69: medication catalog and structured prescription items', () =
       const match = /[?&]token=([^&\s]+)/.exec(message.text);
       if (match) emailedTokens.set(message.to, decodeURIComponent(match[1]));
     });
+
+    const adminUser = await prisma.user.create({
+      data: { email: `med517-admin-${runId}@example.com`, passwordHash: 'x', role: 'admin', emailVerifiedAt: new Date() },
+    });
+    adminToken = jwt.sign({ sub: adminUser.id, role: 'admin' }, 'test-access-secret', { expiresIn: '15m' });
 
     const doctor = await signup('doctor', `med69-doctor-${runId}@example.com`);
     const patient = await signup('patient', `med69-patient-${runId}@example.com`);
@@ -305,6 +312,102 @@ describe('issue #69: medication catalog and structured prescription items', () =
         .send(body([{ medicationId: snapshotMedicationId, dosage: '1 tablet', frequency: 'daily', duration: '5 days', quantity: 1, unit: 'tablets' }]));
       expect(after.status, JSON.stringify(after.body)).toBe(201);
       expect(after.body.items[0].drugName).toBe('Snapshotmycin XR 500 mg tablet');
+    });
+  });
+
+  describe('admin medication catalog management (issue #517)', () => {
+    it('requires the admin role for create/update/retire', async () => {
+      const create = await request(app)
+        .post('/admin/medications')
+        .set('Authorization', `Bearer ${doctorToken}`)
+        .send({ genericName: 'Forbidden', strength: '1 mg', form: 'tablet', route: 'oral' });
+      expect(create.status).toBe(403);
+
+      const anon = await request(app).post('/admin/medications').send({ genericName: 'Forbidden', strength: '1 mg', form: 'tablet', route: 'oral' });
+      expect(anon.status).toBe(401);
+    });
+
+    it('creates, updates and retires a medication, and retired rows disappear from search', async () => {
+      const created = await request(app)
+        .post('/admin/medications')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ genericName: `Adminmycin${runId}`, strength: '10 mg', form: 'tablet', route: 'oral' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const id = created.body.id;
+
+      const visible = await request(app).get(`/medications?q=Adminmycin${runId}`).set('Authorization', `Bearer ${doctorToken}`);
+      expect(visible.body.medications.some((m: { id: string }) => m.id === id)).toBe(true);
+
+      const updated = await request(app)
+        .patch(`/admin/medications/${id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ strength: '20 mg' });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect(updated.body.strength).toBe('20 mg');
+
+      const retired = await request(app).post(`/admin/medications/${id}/retire`).set('Authorization', `Bearer ${adminToken}`);
+      expect(retired.status, JSON.stringify(retired.body)).toBe(200);
+      expect(retired.body.retiredAt).toBeTruthy();
+
+      const hiddenAfterRetire = await request(app).get(`/medications?q=Adminmycin${runId}`).set('Authorization', `Bearer ${doctorToken}`);
+      expect(hiddenAfterRetire.body.medications.some((m: { id: string }) => m.id === id)).toBe(false);
+    });
+
+    it('enforces the (genericName, strength, form, route) uniqueness with a coded 409', async () => {
+      const first = await request(app)
+        .post('/admin/medications')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ genericName: `Dupemycin${runId}`, strength: '5 mg', form: 'capsule', route: 'oral' });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+
+      const duplicate = await request(app)
+        .post('/admin/medications')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ genericName: `Dupemycin${runId}`, strength: '5 mg', form: 'capsule', route: 'oral' });
+      expect(duplicate.status, JSON.stringify(duplicate.body)).toBe(409);
+      expect(duplicate.body.code).toBe('MEDICATION_DUPLICATE');
+    });
+
+    it('retiring a medication never changes an already-issued prescription item', async () => {
+      const retiredIssued = await request(app)
+        .post(prescriptionsUrl())
+        .set('Authorization', `Bearer ${doctorToken}`)
+        .send(body([{ medicationId: amoxicillinId, dosage: '1 capsule', frequency: 'daily', duration: '5 days', quantity: 1, unit: 'tablets' }]));
+      expect(retiredIssued.status, JSON.stringify(retiredIssued.body)).toBe(201);
+
+      await request(app).post(`/admin/medications/${amoxicillinId}/retire`).set('Authorization', `Bearer ${adminToken}`);
+
+      const stored = await prisma.prescriptionItem.findUniqueOrThrow({ where: { id: retiredIssued.body.items[0].id } });
+      expect(stored.drugName).toBe('Amoxicillin 500 mg capsule');
+      expect(stored.medicationId).toBe(amoxicillinId);
+    });
+
+    it("re-import does not un-retire a retired row (import-medications.mjs's upsert)", async () => {
+      const { upsertMedication } = await import('../../src/modules/medications/repositories/index.js');
+      const created = await upsertMedication({
+        genericName: `Reimportmycin${runId}`,
+        strength: '1 mg',
+        form: 'tablet',
+        route: 'oral',
+        externalCode: `NDC-${runId}-REIMPORT`,
+      });
+
+      await request(app).post(`/admin/medications/${created.id}/retire`).set('Authorization', `Bearer ${adminToken}`);
+      const retired = await prisma.medication.findUniqueOrThrow({ where: { id: created.id } });
+      expect(retired.retiredAt).toBeTruthy();
+
+      // Simulate a re-import of the same source row: same natural key/externalCode.
+      await upsertMedication({
+        genericName: `Reimportmycin${runId}`,
+        strength: '1 mg',
+        form: 'tablet',
+        route: 'oral',
+        externalCode: `NDC-${runId}-REIMPORT`,
+      });
+
+      const afterReimport = await prisma.medication.findUniqueOrThrow({ where: { id: created.id } });
+      expect(afterReimport.retiredAt).toBeTruthy();
+      expect(afterReimport.retiredAt?.getTime()).toBe(retired.retiredAt?.getTime());
     });
   });
 });

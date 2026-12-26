@@ -1,0 +1,3 @@
+Phase 9: add .nvmrc and .editorconfig for contributors
+([issue #484](https://github.com/DocForum/docforum-core/issues/484)).
+Added `.nvmrc` at the repo root specifying Node 20 (matching CI), so nvm/fnm/Volta users get the correct version and Prisma 7's 20.19 floor doesn't cause first-run failures. Added `.editorconfig` with UTF-8, LF line endings, final newline, and two-space indentation for TS/JS/JSON/YAML/MD. Updated `CONTRIBUTING.md` setup section to reference both files. No schema, model, or endpoint changes.

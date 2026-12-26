@@ -9,7 +9,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
+    "generate": "node scripts/generate.mjs",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -19,6 +21,7 @@
   "author": "DocForum",
   "license": "Apache-2.0",
   "devDependencies": {
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.0.0"
   },
   "dependencies": {}

@@ -16,6 +16,11 @@ import { formatMessage, resolveLocale } from '../../../i18n';
 import { logger } from '../../../logger';
 import * as notificationsRepo from '../repositories';
 import { notificationBroker } from './fanout';
+import { SSE_REPLAY_LIMIT } from './stream';
+
+// Read-notification retention (issue #449), called by
+// src/jobs/notification-prune.ts.
+export { pruneReadNotifications } from './prune';
 
 // Cross-instance real-time fan-out (issue #330), exposed through this
 // module's service surface for src/server.ts and src/health/readiness.ts.
@@ -101,6 +106,8 @@ export const notificationPayloadSchemas = {
   // Issue #84: the escrow refund completed. Identifiers only — never amounts
   // or clinical detail (notifications are not a PHI surface).
   payment_refunded: z.object({ paymentIntentId: uuid }).strict(),
+  // Issue #446: the other participant posted a new thread message.
+  consultation_message: z.object({ consultationId: uuid, messageId: uuid }).strict(),
 } as const;
 
 export type NotificationType = keyof typeof notificationPayloadSchemas;
@@ -171,9 +178,15 @@ export async function notify<T extends NotificationType>(
   return notification;
 }
 
+// Issue #548: `types` filters both list endpoints DB-side, alongside
+// `unreadOnly`. A cursor is only valid under the same filter it was issued
+// under — paging with a different `type` than the page that produced the
+// cursor silently skips or repeats rows, since the cursor only encodes
+// `(createdAt, id)`, not which filter produced it. Callers must keep the
+// filter fixed across a paging sequence.
 export async function listMyNotifications(
   userId: string,
-  options: { unreadOnly: boolean; limit: number; cursor?: string },
+  options: { unreadOnly: boolean; limit: number; cursor?: string; types?: NotificationType[] },
 ) {
   const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
   const rows = await notificationsRepo.listNotifications(userId, { ...options, cursor });
@@ -182,8 +195,20 @@ export async function listMyNotifications(
   return { items, nextCursor: hasMore ? encodeCursor(items[items.length - 1]) : null };
 }
 
-export function getUnreadCount(userId: string) {
-  return notificationsRepo.countUnread(userId);
+export function getUnreadCount(userId: string, types?: NotificationType[]) {
+  return notificationsRepo.countUnread(userId, types);
+}
+
+/** Issue #448: notifications the caller missed after `lastEventId`, oldest
+ * first, bounded by SSE_REPLAY_LIMIT. Returns null when the id is unknown or
+ * belongs to another user (the caller treats it as no header). Returns
+ * `{ resync: true }` when more than the cap were missed. */
+export async function getReplayAfter(userId: string, lastEventId: string) {
+  const anchor = await notificationsRepo.findNotificationForUser(userId, lastEventId);
+  if (!anchor) return null;
+  const rows = await notificationsRepo.listNotificationsAfter(userId, anchor, SSE_REPLAY_LIMIT + 1);
+  if (rows.length > SSE_REPLAY_LIMIT) return { resync: true as const, notifications: [] };
+  return { resync: false as const, notifications: rows };
 }
 
 export async function markMyNotificationRead(userId: string, id: string) {
@@ -196,11 +221,11 @@ export function markAllMyNotificationsRead(userId: string) {
   return notificationsRepo.markAllNotificationsRead(userId);
 }
 
-function encodeCursor(notification: { createdAt: Date; id: string }): string {
+export function encodeCursor(notification: { createdAt: Date; id: string }): string {
   return Buffer.from(`${notification.createdAt.toISOString()}|${notification.id}`).toString('base64url');
 }
 
-function decodeCursor(value: string): { createdAt: Date; id: string } {
+export function decodeCursor(value: string): { createdAt: Date; id: string } {
   try {
     const decoded = Buffer.from(value, 'base64url').toString('utf8');
     const separator = decoded.indexOf('|');

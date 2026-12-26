@@ -7,6 +7,7 @@ export interface SecurityHeadersOptions {
 }
 
 /**
+ * Sets Cache-Control: no-store on every response unless a route overrides it.
  * Baseline security headers for a JSON API that serves PHI (Phase 8,
  * issue #332). Set before any route runs, so a route can still override one
  * (the SSE stream adds `no-transform`, file downloads set their own type).
@@ -38,4 +39,22 @@ export function securityHeaders(options: SecurityHeadersOptions) {
     if (hsts) res.setHeader('Strict-Transport-Security', hsts);
     next();
   };
+}
+
+/** Set Cache-Control: public, max-age=<n> and ETag; answer 304 if If-None-Match matches. */
+export function setPublicCacheHeaders(
+  req: Request,
+  res: Response,
+  maxAgeSeconds: number,
+  etag: string,
+): boolean {
+  const ifNoneMatch = req.headers['if-none-match'] as string | undefined;
+  if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {
+    res.statusCode = 304;
+    res.end();
+    return true;
+  }
+  res.setHeader('Cache-Control', `public, max-age=${maxAgeSeconds}`);
+  res.setHeader('ETag', etag);
+  return false;
 }

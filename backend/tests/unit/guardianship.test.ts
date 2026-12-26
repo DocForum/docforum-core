@@ -3,7 +3,7 @@
 // Database-backed authorisation is in tests/integration/guardianship.test.mts.
 import { describe, expect, it } from 'vitest';
 import { isMinor, majorityDate } from '../../src/modules/patients/services/majority';
-import { createDependentSchema } from '../../src/modules/patients/validation';
+import { createDependentSchema, updateDependentSchema } from '../../src/modules/patients/validation';
 import { bookSlotSchema } from '../../src/modules/appointments/validation';
 
 const utc = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -56,6 +56,25 @@ describe('createDependentSchema', () => {
 
   it('requires a non-empty name', () => {
     expect(createDependentSchema.safeParse({ fullName: '   ', dateOfBirth: '2020-01-01' }).success).toBe(false);
+  });
+});
+
+describe('updateDependentSchema', () => {
+  it('accepts fullName, dateOfBirth, or both and reuses date validation', () => {
+    expect(updateDependentSchema.parse({ fullName: '  Ada  ' })).toEqual({ fullName: 'Ada' });
+    const dobOnly = updateDependentSchema.parse({ dateOfBirth: '2020-02-29' });
+    expect(dobOnly.dateOfBirth?.toISOString()).toBe('2020-02-29T00:00:00.000Z');
+    const both = updateDependentSchema.parse({ fullName: 'Ada Lovelace', dateOfBirth: '2019-05-01' });
+    expect(both.fullName).toBe('Ada Lovelace');
+    expect(both.dateOfBirth?.toISOString()).toBe('2019-05-01T00:00:00.000Z');
+  });
+
+  it('rejects empty bodies, impossible dates, and unknown fields', () => {
+    expect(updateDependentSchema.safeParse({}).success).toBe(false);
+    expect(updateDependentSchema.safeParse({ dateOfBirth: '2021-02-29' }).success).toBe(false);
+    expect(updateDependentSchema.safeParse({ dateOfBirth: '01/02/2020' }).success).toBe(false);
+    expect(updateDependentSchema.safeParse({ fullName: '   ' }).success).toBe(false);
+    expect(updateDependentSchema.safeParse({ fullName: 'Ada', userId: 'u' }).success).toBe(false);
   });
 });
 

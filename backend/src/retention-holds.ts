@@ -11,6 +11,7 @@
 // is what keeps the purge from even trying.
 import { hasAppointmentsForPatient } from './modules/appointments/services';
 import { hasAccessLogsForPatient } from './modules/audit/services';
+import { hasIntakeFormsForPatient } from './modules/intake/services';
 import { hasOrdersForPatient } from './modules/orders/services';
 import { hasPaymentIntentsForPatient } from './modules/payments/services';
 import { hasClinicalRecordsForPatient } from './modules/consultations/services';
@@ -19,6 +20,7 @@ import { hasGuardianshipsAsGuardian, registerRetentionHold, type RetentionHold }
 
 export const RETENTION_HOLDS: RetentionHold[] = [
   { name: 'appointments', holds: hasAppointmentsForPatient },
+  { name: 'intake', holds: hasIntakeFormsForPatient },
   { name: 'payments', holds: hasPaymentIntentsForPatient },
   { name: 'orders', holds: hasOrdersForPatient },
   { name: 'referrals', holds: hasReferralsForPatient },

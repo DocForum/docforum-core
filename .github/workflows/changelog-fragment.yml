@@ -1,0 +1,40 @@
+name: Changelog fragment
+
+# Issue #363: a PR must add a valid changelog.d entry (changelog.d/README.md).
+# The `no-changelog` label opts out. This is a separate workflow because it
+# also runs when a label changes, and ci.yml shouldn't restart for that.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changelog-fragment:
+    name: Changelog fragment
+    # Dependabot is skipped by author: it adds labels just after opening the
+    # PR, so its first run wouldn't see one.
+    if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !contains(github.event.pull_request.labels.*.name, 'no-changelog')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Check that the PR adds a valid changelog entry
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/check-changelog-fragment.mjs "origin/$BASE_REF"

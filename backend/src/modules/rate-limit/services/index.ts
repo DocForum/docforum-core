@@ -74,16 +74,17 @@ export function rateLimitMiddleware(config: RateLimitConfig) {
 
     if (!result.allowed) {
       const retryAfter = result.retryAfter ?? Math.max(1, Math.ceil((result.resetAt.getTime() - Date.now()) / 1000));
+      const resetSeconds = Math.max(1, Math.ceil((result.resetAt.getTime() - Date.now()) / 1000));
       res.setHeader('RateLimit-Limit', config.maxRequests.toString());
       res.setHeader('RateLimit-Remaining', '0');
-      res.setHeader('RateLimit-Reset', result.resetAt.toISOString());
+      res.setHeader('RateLimit-Reset', String(resetSeconds));
       res.setHeader('Retry-After', String(retryAfter));
       return next(new HttpError('RATE_LIMITED', 'Too many requests. Try again later.'));
     }
 
     res.setHeader('RateLimit-Limit', config.maxRequests.toString());
     res.setHeader('RateLimit-Remaining', result.remaining.toString());
-    res.setHeader('RateLimit-Reset', result.resetAt.toISOString());
+    res.setHeader('RateLimit-Reset', String(Math.max(1, Math.ceil((result.resetAt.getTime() - Date.now()) / 1000))));
 
     next();
   };

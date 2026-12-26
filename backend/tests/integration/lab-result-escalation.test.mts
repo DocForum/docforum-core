@@ -193,20 +193,22 @@ describe('abnormal lab result escalation (issue #72)', () => {
     expect(adminQueue.status).toBe(200);
     expect(adminQueue.body.items).toEqual([]);
 
-    // The ordering doctor got an in-app notification (side effect after the
-    // attach commits; poll briefly).
+    // The ordering doctor got an in-app notification through the outbox
+    // (issue #445): dispatch the pending event, then check it.
     const doctorUserId = (
       await prisma.doctorProfile.findUniqueOrThrow({ where: { id: order.doctorProfileId } })
     ).userId;
-    let notification = await prisma.notification.findFirst({
-      where: { userId: doctorUserId, type: 'lab_result_abnormal' },
+    const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+    registerDomainEventHandlers();
+    const jobs = await import('../../src/jobs/outbox-events.js');
+    await jobs.dispatchOutboxOnce();
+    const notification = await prisma.notification.findFirst({
+      where: {
+        userId: doctorUserId,
+        type: 'lab_result_abnormal',
+        payload: { path: ['labResultId'], equals: res.body.id },
+      },
     });
-    for (let attempt = 0; attempt < 20 && !notification; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      notification = await prisma.notification.findFirst({
-        where: { userId: doctorUserId, type: 'lab_result_abnormal' },
-      });
-    }
     expect(notification?.payload).toMatchObject({ labResultId: res.body.id, severity: 'abnormal' });
   });
 

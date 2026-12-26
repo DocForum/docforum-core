@@ -21,12 +21,6 @@ export function csvRow(values: ReadonlyArray<string | number | bigint | null | u
   return `${values.map(csvCell).join(',')}\r\n`;
 }
 
-/** Formats an integer amount in an asset's smallest unit as a decimal
- * string, e.g. (12345678n, 7) → "1.2345678". Exact: BigInt only, no floats. */
-export function formatSmallestUnit(amount: bigint, decimals: number): string {
-  const negative = amount < 0n;
-  const digits = (negative ? -amount : amount).toString().padStart(decimals + 1, '0');
-  const whole = decimals === 0 ? digits : digits.slice(0, -decimals);
-  const fraction = decimals === 0 ? '' : digits.slice(-decimals);
-  return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
-}
+// Issue #368: the single exact smallest-unit → decimal conversion lives in
+// utils/stroops.ts; re-exported here so CSV callers keep their import.
+export { formatSmallestUnit } from './stroops';

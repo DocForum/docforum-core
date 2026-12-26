@@ -66,32 +66,43 @@ enum PatientExportStatus {
 }
 
 model PatientExport {
-  id               String              @id @default(uuid())
+  id                String              @id @default(uuid())
   // The owner. Every read is scoped by this, never by the export id alone.
-  patientProfileId String
-  status           PatientExportStatus @default(pending)
+  patientProfileId  String
+  status            PatientExportStatus @default(pending)
   // Bundle format version actually written (set when generation starts).
-  schemaVersion    Int?
+  schemaVersion     Int?
   // Fencing token: incremented on every claim. Chunks are keyed by it, and
   // the final `ready` transition is conditional on it, so a worker whose
   // claim went stale can never publish a half-written or superseded bundle.
-  attempt          Int                 @default(0)
-  startedAt        DateTime?
-  generatedAt      DateTime?
+  attempt           Int                 @default(0)
+  startedAt         DateTime?
+  generatedAt       DateTime?
   // Set when the job becomes `ready`; downloads are refused at or after it
   // even if the cleanup job hasn't run yet.
-  expiresAt        DateTime?
-  sizeBytes        Int?
+  expiresAt         DateTime?
+  sizeBytes         Int?
+  // Issue #370: SHA-256 (lowercase hex) of the bundle bytes actually stored,
+  // computed incrementally while chunks are generated. Null for exports
+  // generated before this field existed — clients must treat null as unknown.
+  sha256            String?
   // How many chunks the published attempt wrote. A download that finds
   // fewer (cleanup ran mid-stream) aborts instead of handing out a
-  // silently truncated JSON document.
-  chunkCount       Int?
+  // silently truncated JSON document. Null when the bundle is in object
+  // storage (issue #514).
+  chunkCount        Int?
+  // Issue #514: server-generated object-storage key and content type for
+  // the published bundle. Null means the legacy Postgres chunk path is in
+  // use (object storage driver `none`). The key is never returned to a
+  // client; downloads go through the access-checked API route.
+  bundleObjectKey   String?
+  bundleContentType String?
   // Machine-readable failure only (e.g. SECTION_FAILED + section name) —
   // never an exception message, which could echo patient data.
-  failureCode      String?
-  failedSection    String?
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  failureCode       String?
+  failedSection     String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
   patientProfile PatientProfile       @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
   chunks         PatientExportChunk[]

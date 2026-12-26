@@ -184,6 +184,43 @@ describe('email change (issue #271)', () => {
     expect(replayRes.body.code).toBe('TOKEN_ALREADY_USED');
   });
 
+  it('sends French email-change copy when the user locale is fr (issue #463)', async () => {
+    const email = `ec-fr-${runId}@example.com`;
+    const signupRes = await request(app)
+      .post('/auth/signup')
+      .set('Accept-Language', 'fr')
+      .send({ role: 'patient', email, password: PASSWORD, fullName: 'ec-fr Name' });
+    expect(signupRes.status).toBe(200);
+    expect(signupRes.body.user.locale).toBe('fr');
+
+    const verifyToken = emailedTokens.get(email);
+    if (verifyToken) {
+      await request(app).post('/auth/verify-email').send({ token: verifyToken });
+    } else {
+      await prisma.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
+    }
+
+    const newEmail = `ec-fr-new-${runId}@example.com`;
+    dispatchedEmails.length = 0;
+    const reqRes = await request(app)
+      .post('/auth/change-email/request')
+      .set('Authorization', `Bearer ${signupRes.body.accessToken}`)
+      .send({ newEmail, password: PASSWORD });
+    expect(reqRes.status).toBe(200);
+
+    const confirmation = dispatchedEmails.find((m) => m.to === newEmail);
+    expect(confirmation).toBeDefined();
+    expect(confirmation!.subject).toBe('Confirmez votre nouvelle adresse e-mail DocForum');
+    expect(confirmation!.text).toMatch(/Veuillez confirmer le changement d'adresse e-mail en visitant /);
+    expect(confirmation!.text).toContain('token=');
+
+    const alert = dispatchedEmails.find((m) => m.to === email);
+    expect(alert).toBeDefined();
+    expect(alert!.subject).toBe('Alerte de sécurité : demande de changement d\'adresse e-mail');
+    expect(alert!.text).toContain(newEmail);
+    expect(alert!.text).toMatch(/sécurisez votre compte immédiatement/);
+  });
+
   it('refuses expired email change tokens', async () => {
     const user = await signup('ec-exp');
     const newEmail = `ec-exp-new-${runId}@example.com`;

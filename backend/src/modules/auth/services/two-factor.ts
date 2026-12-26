@@ -15,7 +15,10 @@
 import crypto from 'node:crypto';
 import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
+import { prisma } from '../../../db/prisma-client';
 import { encryptField, decryptField } from '../../../utils/field-encryption';
+import * as auditService from '../../audit/services';
+import type { AuditActor } from '../../audit/services';
 import * as authRepo from '../repositories';
 import {
   buildOtpauthUri,
@@ -57,6 +60,10 @@ function generateRecoveryCode(): string {
   let code = '';
   for (const byte of bytes) code += alphabet[byte % alphabet.length];
   return `${code.slice(0, 5)}-${code.slice(5)}`;
+}
+
+function generateRecoveryCodes(): string[] {
+  return Array.from({ length: config.twoFactor.recoveryCodeCount }, () => generateRecoveryCode());
 }
 
 async function requireUser(userId: string) {
@@ -147,8 +154,42 @@ export async function enable(userId: string, code: string): Promise<TwoFactorEnr
   const enabled = await authRepo.enableTotp(userId);
   if (!enabled) throw new HttpError('TWO_FACTOR_ALREADY_ENABLED', 'Two-factor authentication is already enabled.');
 
-  const recoveryCodes = Array.from({ length: config.twoFactor.recoveryCodeCount }, () => generateRecoveryCode());
+  const recoveryCodes = generateRecoveryCodes();
   await authRepo.replaceRecoveryCodes(userId, recoveryCodes.map(hashRecoveryCode));
+  return { recoveryCodes };
+}
+
+/**
+ * Replaces the user's recovery codes after a fresh TOTP code (Phase 8, issue
+ * #508). Only a current TOTP code is accepted — never a recovery code — so a
+ * stolen recovery code cannot mint more. The TOTP replay guard is claimed
+ * before the transaction, and deleting the old set, issuing the new one and
+ * writing the audit event happen together. Returns the new codes once.
+ */
+export async function regenerateRecoveryCodes(
+  userId: string,
+  code: string,
+  actor: AuditActor,
+): Promise<TwoFactorEnrolment> {
+  const { secret } = await requireEnabledSecret(userId);
+  const verification = verifyTotp(secret, code);
+  if (!verification) throw new HttpError('INVALID_TOTP_CODE', 'Invalid authentication code.');
+  if (!(await authRepo.claimTotpStep(userId, verification.step))) {
+    throw new HttpError('TOTP_CODE_REPLAYED', 'This authentication code has already been used.');
+  }
+
+  const recoveryCodes = generateRecoveryCodes();
+  await prisma.$transaction(async (tx) => {
+    await authRepo.replaceRecoveryCodesInTx(tx, userId, recoveryCodes.map(hashRecoveryCode));
+    await auditService.record(tx, actor, {
+      entityType: 'User',
+      entityId: userId,
+      action: 'user.two_factor_recovery_codes_regenerated',
+      fromState: null,
+      toState: null,
+      metadata: { issuedCount: recoveryCodes.length },
+    });
+  });
   return { recoveryCodes };
 }
 

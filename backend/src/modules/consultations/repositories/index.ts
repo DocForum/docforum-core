@@ -242,6 +242,50 @@ export function findConsultationsPage(
 }
 
 /**
+ * One keyset page of a patient's or doctor's consultations, paged through the
+ * `appointment` relation by profile id rather than by a pre-loaded list of
+ * every appointment id the caller has ever had (issue #476). This is the one
+ * place consultations reads the Appointment table — as a filter on this
+ * module's own Consultation rows, never a projection of appointment fields;
+ * the appointment context itself (date, counterpart profile id) still comes
+ * from appointmentsService.getAppointmentContextsByIds for the returned page.
+ */
+export function findConsultationsPageForProfile(
+  db: DbClient,
+  input: {
+    patientProfileId?: string;
+    doctorProfileId?: string;
+    before?: { createdAt: Date; id: string };
+    take: number;
+  },
+) {
+  return db.consultation.findMany({
+    where: {
+      appointment: {
+        ...(input.patientProfileId ? { patientProfileId: input.patientProfileId } : {}),
+        ...(input.doctorProfileId ? { doctorProfileId: input.doctorProfileId } : {}),
+      },
+      ...(input.before
+        ? {
+            OR: [
+              { createdAt: { lt: input.before.createdAt } },
+              { createdAt: input.before.createdAt, id: { lt: input.before.id } },
+            ],
+          }
+        : {}),
+    },
+    select: {
+      id: true,
+      appointmentId: true,
+      outcome: true,
+      createdAt: true,
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: input.take,
+  });
+}
+
+/**
  * Conditional update that closes an open consultation only if outcome IS NULL.
  * Returns the updated row or null if already closed.
  */

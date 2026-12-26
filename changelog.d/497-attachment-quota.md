@@ -1,0 +1,1 @@
+Phase 2: attachment storage quota usage endpoint ([issue #497](https://github.com/DocForum/docforum-core/issues/497)). Adds `GET /consultations/attachments/quota` (registered before `/:consultationId`) reusing `userAttachmentBytes` to return the caller's `{ usedBytes, limitBytes, maxBytesPerFile, maxFilesPerMessage }` in a single query.

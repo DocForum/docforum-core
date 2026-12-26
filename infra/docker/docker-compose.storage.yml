@@ -1,0 +1,68 @@
+# Optional local object storage (issue #487). Adds a MinIO service, behind
+# the "storage" Compose profile, that backend can use for lab-result and
+# fulfillment-proof uploads instead of answering 503 OBJECT_STORAGE_NOT_CONFIGURED.
+#
+# Usage (combine with the base file and opt into the profile):
+#   docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.storage.yml --profile storage up --build -d
+#
+# The default `docker compose -f infra/docker/docker-compose.yml up` (no
+# second -f, no --profile) is completely unaffected by this file.
+#
+# Local-use-only credentials below — never reuse them anywhere but a laptop.
+services:
+  minio:
+    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    profiles: ['storage']
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: docforum-minio
+      MINIO_ROOT_PASSWORD: docforum-minio-secret
+    ports:
+      - '9000:9000' # S3 API
+      - '9001:9001' # Web console (local use only)
+    volumes:
+      - docforum_minio_data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: creates the private bucket backend uploads into, then exits 0.
+  # No public/anonymous policy is ever set — the bucket stays private, same as
+  # the production S3 bucket (backend/src/utils/object-storage.ts).
+  minio-init:
+    image: minio/mc:RELEASE.2024-11-05T11-29-45Z
+    profiles: ['storage']
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >
+        mc alias set local http://minio:9000 docforum-minio docforum-minio-secret &&
+        mc mb --ignore-existing local/docforum-local &&
+        mc anonymous set none local/docforum-local
+    restart: 'no'
+
+  # Same backend image/service as the base file, with the OBJECT_STORAGE_*
+  # variables pointed at the local MinIO instead of the default (unset, so
+  # lab-result/fulfillment-proof endpoints answer 503). `backend` runs with
+  # `network_mode: host` in the base file, so it reaches MinIO through the
+  # port published on the host, not the service's Compose-network hostname.
+  backend:
+    environment:
+      OBJECT_STORAGE_DRIVER: s3
+      OBJECT_STORAGE_BUCKET: docforum-local
+      OBJECT_STORAGE_REGION: us-east-1
+      OBJECT_STORAGE_ENDPOINT: http://127.0.0.1:9000
+      OBJECT_STORAGE_FORCE_PATH_STYLE: 'true'
+      AWS_ACCESS_KEY_ID: docforum-minio
+      AWS_SECRET_ACCESS_KEY: docforum-minio-secret
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+
+volumes:
+  docforum_minio_data:

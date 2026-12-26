@@ -23,6 +23,34 @@ export const listAuditEventsQuerySchema = z
   .strict()
   .refine((q) => !q.entityId || q.entityType, { message: 'entityId requires entityType' });
 
+// `GET /admin/audit-events.csv` (Phase 8, issue #512). Same filters as the
+// JSON list, but a required, bounded date range so a compliance export can
+// never turn into an unbounded full-table dump. `cursor`/`limit` are not
+// accepted: the CSV route streams the whole range via keyset pages itself.
+export const AUDIT_CSV_MAX_RANGE_DAYS = 92;
+const MAX_RANGE_MS = AUDIT_CSV_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000;
+
+export const auditEventsCsvQuerySchema = z
+  .object({
+    entityType: z.string().min(1).max(64).optional(),
+    entityId: z.string().min(1).max(128).optional(),
+    actorUserId: z.string().min(1).max(128).optional(),
+    from: isoDate,
+    to: isoDate,
+  })
+  .strict()
+  .refine((q) => !q.entityId || q.entityType, { message: 'entityId requires entityType' })
+  // Field-level date failures leave q.from/q.to undefined here in Zod v4;
+  // guard so an invalid/missing date is a normal 400, never a TypeError 500.
+  .refine((q) => !(q.from instanceof Date) || !(q.to instanceof Date) || q.from <= q.to, {
+    message: '`from` must not be after `to`.',
+    path: ['from'],
+  })
+  .refine((q) => !(q.from instanceof Date) || !(q.to instanceof Date) || q.to.getTime() - q.from.getTime() <= MAX_RANGE_MS, {
+    message: `date range must not exceed ${AUDIT_CSV_MAX_RANGE_DAYS} days`,
+    path: ['to'],
+  });
+
 // Shared page bound for the access-log queries — no unpaged dump of the
 // read trail, same reasoning as listAuditEventsQuerySchema's `limit`.
 const accessLogLimit = z.coerce.number().int().min(1).max(200).default(50);

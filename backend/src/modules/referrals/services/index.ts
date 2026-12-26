@@ -15,21 +15,16 @@ import { config } from '../../../config';
 import { HttpError } from '../../../http-error';
 import type { Prisma, ReferralStatus, ReferralDeclineReason } from '@prisma/client';
 import * as referralsRepo from '../repositories';
+import * as notificationsService from '../../notifications/services';
 import * as appointmentsService from '../../appointments/services';
 import * as auditService from '../../audit/services';
 import * as doctorsService from '../../doctors/services';
 import * as patientsService from '../../patients/services';
 import * as intakeService from '../../intake/services';
 import { decryptField, encryptField, isEncrypted } from '../../../utils/field-encryption';
+import { publish } from '../../../events';
 import { evaluateReferralLoop, LoopGuardError, REFERRAL_MAX_HOPS } from '../loop';
 import { selectLeastLoaded } from '../routing';
-
-/** How many referral-origin no-shows it takes to give up on a referral
- * (PRD §8.2.3: "repeated no-shows → expired"). Two is a deliberately
- * boring v1 default, not a tuned threshold — revisit when real no-show
- * data exists. Lives here, not in config, so the cascade and its tests
- * read from one place. */
-export const NO_SHOW_EXPIRY_THRESHOLD = 2;
 
 export interface ReferralTargetInput {
   /** Explicit recipient. When omitted, `targetSpecialtyId` is required and
@@ -81,10 +76,17 @@ async function resolveTargetDoctor(
     throw new HttpError('REFERRAL_TARGET_REQUIRED', 'A referral needs either a target doctor or a target specialty.');
   }
 
-  const eligibleDoctorIds = await doctorsService.listEligibleReferralTargets(target.targetSpecialtyId, [
-    referringDoctorId,
-    ...excludeDoctorIds,
-  ]);
+  // Issue #365: hold a transaction-scoped advisory lock for this specialty
+  // while we read the loads and insert, so simultaneous referrals into the
+  // same specialty see each other's inserts instead of picking the same
+  // "least-loaded" doctor (ADR 0008 §3).
+  await referralsRepo.lockRoutingForSpecialty(db, target.targetSpecialtyId);
+
+  const eligibleDoctorIds = await doctorsService.listEligibleReferralTargets(
+    target.targetSpecialtyId,
+    [referringDoctorId, ...excludeDoctorIds],
+    db,
+  );
   if (eligibleDoctorIds.length === 0) {
     throw new HttpError(
       'REFERRAL_NO_ELIGIBLE_TARGET',
@@ -147,16 +149,16 @@ async function prepareReferralTarget(
   // Issue #334: an unknown specialty id gets its own message rather than
   // "no eligible doctor" (routing) or a foreign-key failure (insert).
   if (target.targetSpecialtyId) {
-    await doctorsService.assertSpecialtyExists(target.targetSpecialtyId);
+    await doctorsService.assertSpecialtyExists(target.targetSpecialtyId, db);
   }
   const targetDoctorId = await resolveTargetDoctor(db, referringDoctorId, target, excludeFromRouting);
 
   if (targetDoctorId === referringDoctorId) {
     throw new HttpError('REFERRAL_SELF', 'A doctor cannot refer a patient to themselves.');
   }
-  await doctorsService.assertDoctorVerified(targetDoctorId);
+  await doctorsService.assertDoctorVerified(targetDoctorId, undefined, db);
   if (target.targetSpecialtyId) {
-    await doctorsService.assertDoctorVerifiedInSpecialty(targetDoctorId, target.targetSpecialtyId);
+    await doctorsService.assertDoctorVerifiedInSpecialty(targetDoctorId, target.targetSpecialtyId, db);
   }
 
   const duplicateInBatch = existingTargets.some(
@@ -233,6 +235,12 @@ async function loadConsultationForReferringDoctor(db: Prisma.TransactionClient, 
   return consultation;
 }
 
+// Issue #365: specialty-only routing holds a per-specialty advisory lock
+// until commit, so a burst of concurrent referrals into one specialty runs
+// serially. The default 5s interactive-transaction timeout is too short for
+// a queue of waiting transactions; give it room to drain.
+const ROUTED_REFERRAL_TX_OPTIONS = { timeout: 20_000, maxWait: 10_000 };
+
 /**
  * Single referral creation (issues #5/#65/#66/#67 foundation). One
  * transaction per call — the loop walk, duplicate check and insert are
@@ -245,8 +253,11 @@ export async function createReferral(userId: string, input: CreateReferralInput)
   return prisma.$transaction(async (tx) => {
     const consultation = await loadConsultationForReferringDoctor(tx, input.sourceConsultationId);
     const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, input, []);
-    return referralsRepo.createReferral(tx, prepared);
-  });
+    const referral = await referralsRepo.createReferral(tx, prepared);
+    const patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId, tx);
+    await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
+    return referral;
+  }, ROUTED_REFERRAL_TX_OPTIONS);
 }
 
 /**
@@ -278,19 +289,25 @@ export async function createReferralBatch(
       .map((target) => target.targetDoctorId)
       .filter((id): id is string => !!id);
     const created = [];
+    let patientUserId: string | null | undefined;
     for (const target of targets) {
       const prepared = await prepareReferralTarget(tx, consultation, referringDoctor.id, target, accepted, [
         ...explicitlyTargeted,
         ...accepted.map((entry) => entry.targetDoctorId),
       ]);
-      created.push(await referralsRepo.createReferral(tx, prepared));
+      const referral = await referralsRepo.createReferral(tx, prepared);
+      if (patientUserId === undefined) {
+        patientUserId = await patientsService.getPatientUserIdByProfileId(prepared.patientProfileId, tx);
+      }
+      await publish(tx, 'referral.created', { referralId: referral.id, patientUserId });
+      created.push(referral);
       accepted.push({
         targetDoctorId: prepared.targetDoctorId,
         targetSpecialtyId: target.targetSpecialtyId ?? null,
       });
     }
     return created;
-  });
+  }, ROUTED_REFERRAL_TX_OPTIONS);
 }
 
 /**
@@ -371,6 +388,14 @@ export async function acceptReferral(
       metadata: { appointmentId: appointment.id, patientProfileId: patientProfile.id },
     });
 
+    // Issue #443: tell the referring doctor, through the doctors service (module boundary).
+    const referringDoctor = await doctorsService.getDoctorProfileById(referral.referringDoctorId, tx);
+    await publish(tx, 'referral.responded', {
+      referralId,
+      referringDoctorUserId: referringDoctor.userId,
+      outcome: 'accepted',
+    });
+
     return referralsRepo.findReferralById(tx, referralId);
   });
 }
@@ -434,6 +459,15 @@ export async function declineReferral(
       fromState: 'pending',
       toState: 'declined',
       metadata: auditMetadata,
+    });
+
+    // Issue #443: tell the referring doctor, through the doctors service (module boundary).
+    // The decline reason stays out of the payload; it is read via the API.
+    const referringDoctor = await doctorsService.getDoctorProfileById(referral.referringDoctorId, tx);
+    await publish(tx, 'referral.responded', {
+      referralId,
+      referringDoctorUserId: referringDoctor.userId,
+      outcome: 'declined',
     });
 
     return referralsRepo.findReferralById(tx, referralId);
@@ -511,22 +545,24 @@ export async function listMine(userId: string, patientProfileId?: string) {
  * #361): a referral the patient never books is this doctor's problem, and
  * they need the same deadline in front of them to re-refer in time.
  */
-export async function listCreated(userId: string) {
+// Issue #536: an optional status filter, applied DB-side. `undefined` keeps
+// the original unfiltered behaviour.
+export async function listCreated(userId: string, statuses?: ReferralStatus[]) {
   const referringDoctor = await doctorsService.getMyDoctorProfile(userId);
   // Issue #309: the rows carry `declineReason` and `declineReasonNote` as
   // model scalars, so the referring doctor sees why the patient declined
   // without a second query.
-  const referrals = await referralsRepo.listReferralsCreatedBy(referringDoctor.id);
+  const referrals = await referralsRepo.listReferralsCreatedBy(referringDoctor.id, statuses);
   return referrals.map((referral) => withExpiresAt(referral));
 }
 
 const DEFAULT_INCOMING_REFERRAL_STATUSES: ReferralStatus[] = ['pending', 'accepted'];
 
-function encodeIncomingCursor(row: { createdAt: Date; id: string }): string {
+export function encodeIncomingCursor(row: { createdAt: Date; id: string }): string {
   return Buffer.from(`${row.createdAt.toISOString()}|${row.id}`, 'utf8').toString('base64url');
 }
 
-function decodeIncomingCursor(cursor: string): { createdAt: Date; id: string } {
+export function decodeIncomingCursor(cursor: string): { createdAt: Date; id: string } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const separator = raw.indexOf('|');
   const createdAt = new Date(raw.slice(0, separator));
@@ -642,7 +678,7 @@ export async function listIncoming(userId: string, filters: IncomingReferralFilt
  *               cancelled appointment keeps its own referralId link, so
  *               history survives the resultingAppointmentId being cleared
  *   no_show   → noShowCount++, referral back to `pending`; once the count
- *               reaches NO_SHOW_EXPIRY_THRESHOLD the referral is
+ *               reaches `config.referrals.noShowExpiryThreshold` the referral is
  *               `expired` instead, with referringDoctorNotifiedAt set —
  *               the flag the referring doctor's view reads (Phase 6 can
  *               later turn it into a real notification)
@@ -672,6 +708,9 @@ export async function applyAppointmentOutcome(
     await referralsRepo.updateReferralConditional(db, stillAccepted, {
       status: 'pending',
       resultingAppointmentId: null,
+      // Issue #534: a fresh pending period starts, so it earns its own
+      // reminder — and a stale timestamp would otherwise suppress it.
+      expiryReminderSentAt: null,
     });
     return;
   }
@@ -687,7 +726,7 @@ export async function applyAppointmentOutcome(
   }
 
   const noShowCount = referral.noShowCount + 1;
-  if (noShowCount >= NO_SHOW_EXPIRY_THRESHOLD) {
+  if (noShowCount >= config.referrals.noShowExpiryThreshold) {
     await referralsRepo.updateReferralConditional(db, stillAccepted, {
       status: 'expired',
       noShowCount,
@@ -702,6 +741,7 @@ export async function applyAppointmentOutcome(
       status: 'pending',
       noShowCount,
       resultingAppointmentId: null,
+      expiryReminderSentAt: null,
     });
   }
 }
@@ -800,6 +840,55 @@ export async function expireStaleReferrals(now: Date = new Date()): Promise<{ ex
   return { expired: result.count };
 }
 
+/**
+ * Issue #506: admin overview section for referrals pending too long. Counts
+ * pending referrals whose last state change (`updatedAt`) is older than
+ * `REFERRAL_PENDING_STALE_DAYS` (default 5, below the TTL) and returns the
+ * oldest one's age in seconds. Counts and age only; no referral or patient
+ * identifiers.
+ */
+export async function stalePendingReferralCounts(
+  now: Date = new Date(),
+): Promise<{ count: number; oldestAgeSeconds: number | null }> {
+  const thresholdMs = config.referrals.pendingStaleDays * 24 * 60 * 60 * 1000;
+  const cutoff = new Date(now.getTime() - thresholdMs);
+  const stats = await referralsRepo.findStalePendingReferralStats(prisma, cutoff);
+  const count = stats._count._all;
+  const oldest = stats._min.updatedAt;
+  const oldestAgeSeconds =
+    count === 0 || !oldest ? null : Math.max(0, Math.floor((now.getTime() - oldest.getTime()) / 1000));
+  return { count, oldestAgeSeconds };
+}
+
+/**
+ * Issue #534: reminds the referring doctor once, shortly before a pending
+ * referral's TTL deadline. The reminder window is the same cutoff shape as
+ * the expiry sweep above, just `expiryReminderDays` shallower, so a referral
+ * always clears this before it clears `expireStaleReferrals` — never after.
+ *
+ * The conditional UPDATE is the guard against a double reminder: it only
+ * matches a referral still `pending` with no `expiryReminderSentAt` yet, so
+ * of two overlapping job runs racing the same candidate exactly one marks
+ * it and goes on to notify — the loser's update matches zero rows and skips
+ * straight past it. The notification itself goes through this module's own
+ * service boundary (never the other module's repository), which is why it
+ * runs after the mark rather than inside the same statement.
+ */
+export async function sendExpiryReminders(now: Date = new Date()): Promise<{ reminded: number }> {
+  const reminderDelayMs = config.referrals.expiryReminderDays * 24 * 60 * 60 * 1000;
+  const reminderCutoff = new Date(now.getTime() - (pendingReferralExpiryDelayMs() - reminderDelayMs));
+  const candidates = await referralsRepo.listReferralsNeedingExpiryReminder(prisma, reminderCutoff);
+
+  let reminded = 0;
+  for (const candidate of candidates) {
+    const marked = await referralsRepo.markExpiryReminderSent(prisma, candidate.id, now);
+    if (marked.count === 0) continue;
+    await notificationsService.notify(candidate.referringDoctor.userId, 'referral_updated', { referralId: candidate.id });
+    reminded += 1;
+  }
+  return { reminded };
+}
+
 // ---------------------------------------------------------------------------
 // Admin operations (issue #68)
 // ---------------------------------------------------------------------------
@@ -883,9 +972,9 @@ export async function adminReassign(
       throw new HttpError('REFERRAL_SELF', 'A doctor cannot be referred to themselves.');
     }
     if (referral.targetSpecialtyId) {
-      await doctorsService.assertDoctorVerifiedInSpecialty(input.targetDoctorId, referral.targetSpecialtyId);
+      await doctorsService.assertDoctorVerifiedInSpecialty(input.targetDoctorId, referral.targetSpecialtyId, tx);
     } else {
-      await doctorsService.assertDoctorVerified(input.targetDoctorId);
+      await doctorsService.assertDoctorVerified(input.targetDoctorId, undefined, tx);
     }
     if (input.targetDoctorId === referral.targetDoctorId) {
       throw new HttpError('REFERRAL_ADMIN_TARGET_DUPLICATE', 'Referral already targets that doctor.');

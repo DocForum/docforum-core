@@ -1,6 +1,7 @@
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import compression from 'compression';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { config } from './config';
@@ -8,6 +9,7 @@ import { errorHandler } from './middleware/error-handler';
 import { requestDeadline } from './middleware/deadline';
 import { registerPatientExportSections } from './export-sections';
 import { requestId } from './middleware/request-id';
+import { requestLog } from './middleware/request-log';
 import { securityHeaders } from './middleware/security-headers';
 import * as moduleMounts from './mounts';
 import { registerRetentionHolds } from './retention-holds';
@@ -34,8 +36,14 @@ export function createApp() {
   // Provider adapters receive recipients through auth's exported service;
   // they never cross the module boundary into the User repository.
   if (!notificationAdaptersRegistered) {
-    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => (await authService.getNotificationRecipient(id))?.email ?? null));
-    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => (await authService.getNotificationRecipient(id))?.phone ?? null));
+    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient ? { email: recipient.email, locale: recipient.locale } : null;
+    }));
+    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient?.phone ? { phone: recipient.phone, locale: recipient.locale } : null;
+    }));
     notificationAdaptersRegistered = true;
   }
 
@@ -49,13 +57,27 @@ export function createApp() {
   // cookie and is exactly why the allowlist can't be a wildcard.
   // Phase 8, issue #43: first, so every response (errors included) carries
   // an X-Request-Id and audit events can be tied back to it. Phase 9,
-  // issue #46: the same middleware attaches a request-scoped child logger
-  // (`req.log`) so every log line in a request can be greped by that id.
+  // issue #477: cache preflight responses so browsers don't re-send OPTIONS.
   app.use(requestId);
+  // Issue #454: one completion line per request, using the child logger
+  // requestId just attached. Health probes are skipped inside.
+  app.use(requestLog());
   // Phase 8, issue #332: before CORS and every route, so preflights, 401s
   // and error responses carry the headers too.
   app.use(securityHeaders(config.securityHeaders));
-  app.use(cors({ origin: config.corsOrigins, credentials: true }));
+  // Issue #477: only an allowed origin's preflight carries Access-Control-Max-Age;
+  // a disallowed origin gets the same answer as before, with nothing to cache.
+  app.use(
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      const allowed = origin !== undefined && config.corsOrigins.includes(origin);
+      callback(null, {
+        origin: config.corsOrigins,
+        credentials: true,
+        ...(allowed ? { maxAge: config.corsPreflightMaxAgeSeconds } : {}),
+      });
+    }),
+  );
   // Phase 8, issue #335: answer 503 REQUEST_TIMEOUT instead of hanging when
   // a handler stalls. After CORS so the browser can read the 503.
   app.use(requestDeadline());
@@ -65,6 +87,19 @@ export function createApp() {
   // tests. Inert unless a request carries the test-only header (and never in
   // production), so this stays out of the way of real traffic.
   app.use(queryCountMiddleware);
+  // Phase 9, issue #477: compress responses above a threshold that the client
+  // accepts (gzip, brotli if supported). Controlled by env so a proxy that
+  // already compresses can disable it.
+  app.use(
+    compression({
+      enabled: config.compression.enabled,
+      threshold: config.compression.threshold,
+      // File downloads (the patient export streams with an exact
+      // Content-Length) are sent as-is: compressing would drop that header.
+      filter: (req, res) =>
+        !/^attachment/i.test(String(res.getHeader('Content-Disposition') ?? '')) && compression.filter(req, res),
+    }),
+  );
   // Unauthenticated requests must not inherit a previous patient's identity.
   // Authenticated routes replace this with the verified JWT context.
   app.use((_req, _res, next) => runWithRlsContext({ userId: '', role: 'anonymous' }, next));
@@ -76,7 +111,7 @@ export function createApp() {
   });
   // Keep the original liveness path for existing monitors and clients.
   app.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
-  if (config.notifications.openapi.expose) {
+  if (config.openapi.expose) {
     // Load the static contract once at startup. Keeping filesystem access out
     // of the request handler avoids turning this public route into an
     // unbounded per-request file read.

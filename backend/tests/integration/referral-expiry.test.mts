@@ -42,7 +42,9 @@ describe('referral expiry job', () => {
   let app: ReturnType<typeof import('../../src/app.js').createApp>;
   let prisma: typeof import('../../src/db/prisma-client.js').prisma;
   let expireStaleReferrals: typeof import('../../src/modules/referrals/services/index.js').expireStaleReferrals;
+  let sendExpiryReminders: typeof import('../../src/modules/referrals/services/index.js').sendExpiryReminders;
   let ttlDays: number;
+  let reminderDays: number;
   const emailedTokens = new Map<string, string>();
   let doctorA: Awaited<ReturnType<typeof makeDoctor>>;
   let doctorB: Awaited<ReturnType<typeof makeDoctor>>;
@@ -56,6 +58,7 @@ describe('referral expiry job', () => {
       cwd: BACKEND_ROOT,
       env: { ...process.env, DATABASE_URL: databaseUrl },
       stdio: 'pipe',
+      shell: process.platform === 'win32',
     });
     process.env.DATABASE_URL = databaseUrl;
 
@@ -66,7 +69,9 @@ describe('referral expiry job', () => {
     app = appModule.createApp();
     prisma = dbModule.prisma;
     expireStaleReferrals = referralsService.expireStaleReferrals;
+    sendExpiryReminders = referralsService.sendExpiryReminders;
     ttlDays = configModule.config.referrals.pendingTtlDays;
+    reminderDays = configModule.config.referrals.expiryReminderDays;
 
     await installEmailCapture(emailedTokens);
     const specialtyId = await makeSpecialty(prisma, `Cardiology ${runId}`);
@@ -217,5 +222,78 @@ describe('referral expiry job', () => {
     expect(expiredRow.status).toBe('expired');
     expect(expiredRow.expiresAt).toBeNull();
     expect(expiredRow.expiredAt ?? null).not.toBeNull();
+  });
+
+  // Issue #534: a reminder before the deadline, sent once.
+  describe('expiry reminder', () => {
+    it('reminds once when a pending referral is within the reminder window', async () => {
+      const id = await newReferral();
+      await age(id, ttlDays - reminderDays + 1);
+
+      const { reminded } = await sendExpiryReminders();
+      expect(reminded).toBeGreaterThanOrEqual(1);
+
+      const row = await prisma.referral.findUniqueOrThrow({ where: { id } });
+      expect(row.expiryReminderSentAt).not.toBeNull();
+      expect(row.status).toBe('pending');
+
+      const notification = await prisma.notification.findFirst({
+        where: { userId: doctorA.userId, type: 'referral_updated' },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(notification).not.toBeNull();
+      expect((notification!.payload as { referralId: string }).referralId).toBe(id);
+
+      const second = await sendExpiryReminders();
+      expect(second.reminded).toBe(0);
+    });
+
+    it('does not remind a referral still outside the reminder window', async () => {
+      const id = await newReferral();
+      await age(id, ttlDays - reminderDays - 1);
+
+      await sendExpiryReminders();
+
+      const row = await prisma.referral.findUniqueOrThrow({ where: { id } });
+      expect(row.expiryReminderSentAt).toBeNull();
+    });
+
+    it('never reminds an accepted referral, however old', async () => {
+      const id = await newReferral();
+      const slots = await generateSlots(app, doctorB, 1);
+      const accepted = await acceptReferral(app, patient, id, slots[0]);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+
+      await prisma.referral.update({ where: { id }, data: { updatedAt: new Date(Date.now() - (ttlDays + 30) * DAY_MS) } });
+      await sendExpiryReminders();
+
+      const row = await prisma.referral.findUniqueOrThrow({ where: { id } });
+      expect(row.expiryReminderSentAt).toBeNull();
+    });
+
+    it('resets the marker when a cascade returns the referral to pending, earning a new reminder', async () => {
+      const id = await newReferral();
+      const slots = await generateSlots(app, doctorB, 1);
+      const accepted = await acceptReferral(app, patient, id, slots[0]);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+      const appointmentId = accepted.body.resultingAppointmentId as string;
+
+      await age(id, ttlDays - reminderDays + 1);
+      await prisma.referral.update({ where: { id }, data: { expiryReminderSentAt: new Date() } });
+
+      const cancel = await request(app)
+        .patch(`/appointments/${appointmentId}/status`)
+        .set('Authorization', `Bearer ${doctorB.accessToken}`)
+        .send({ status: 'cancelled' });
+      expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+
+      const row = await prisma.referral.findUniqueOrThrow({ where: { id } });
+      expect(row.status).toBe('pending');
+      expect(row.expiryReminderSentAt).toBeNull();
+
+      await age(id, ttlDays - reminderDays + 1);
+      const { reminded } = await sendExpiryReminders();
+      expect(reminded).toBeGreaterThanOrEqual(1);
+    });
   });
 });
