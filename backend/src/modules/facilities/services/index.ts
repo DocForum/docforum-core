@@ -35,6 +35,7 @@ import { isOpenAt, parseOpeningHours, type OpeningHours } from '../opening-hours
 import type { AccessibilityFilterKey } from '../validation';
 import type { EligibleFacilityFilters } from '../repositories';
 import type { CapabilityType, FacilityType } from '@prisma/client';
+import type { ListAdminFacilitiesQuery } from '../validation';
 
 const MAX_CATALOG_ITEM_CODE_LENGTH = 100;
 const MAX_ASSET_ID_LENGTH = 120;
@@ -1007,4 +1008,82 @@ export async function verifyOrder(actor: auditService.AuditActor, token: string)
       ? { id: order.id, type: 'lab_order', status: order.status, createdAt: order.createdAt }
       : { id: order.id, type: 'lab_order', status: order.status },
   };
+}
+
+// --- Admin directory (issue #524) -----------------------------------------
+
+export interface AdminFacilitySummary {
+  id: string;
+  name: string;
+  type: FacilityType;
+  address: string | null;
+  hasLocation: boolean;
+  capabilities: { capabilityType: CapabilityType; detail: string | null }[];
+  createdAt: Date;
+  deactivated: boolean;
+}
+
+export interface ListAdminFacilitiesResult {
+  items: AdminFacilitySummary[];
+  nextCursor: string | null;
+}
+
+function encodeFacilityCursor(row: { createdAt: Date; id: string }): string {
+  return Buffer.from(`${row.createdAt.toISOString()}|${row.id}`, 'utf8').toString('base64url');
+}
+
+function decodeFacilityCursor(cursor: string): { createdAt: Date; id: string } {
+  const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+  const separator = raw.indexOf('|');
+  const createdAt = new Date(raw.slice(0, separator));
+  const id = raw.slice(separator + 1);
+  if (separator < 1 || Number.isNaN(createdAt.getTime()) || !id) {
+    throw new HttpError('INVALID_CURSOR', 'Invalid cursor.');
+  }
+  return { createdAt, id };
+}
+
+/**
+ * Admin-only facility directory (issue #524): search/filter facilities with
+ * keyset pagination. Deactivation is resolved through the users module's
+ * own batch service call, never by reading `User` from this module's
+ * repository — module-boundary rule in AGENTS.md.
+ *
+ * `active` filters in-memory, on the same page the keyset query already
+ * fetched: this keeps the query count flat (two queries, independent of
+ * page size) at the cost of a page sometimes returning fewer than `limit`
+ * rows when the filter removes some — `nextCursor` still advances correctly
+ * because it's derived from the full, unfiltered page.
+ */
+export async function listAdminFacilities(query: ListAdminFacilitiesQuery): Promise<ListAdminFacilitiesResult> {
+  const rows = await facilitiesRepo.findAdminFacilitiesPage({
+    type: query.type,
+    capabilityType: query.capabilityType,
+    detail: query.detail,
+    q: query.q,
+    hasLocation: query.hasLocation,
+    before: query.cursor ? decodeFacilityCursor(query.cursor) : undefined,
+    take: query.limit + 1,
+  });
+
+  const page = rows.slice(0, query.limit);
+  const last = rows.length > query.limit ? rows[query.limit - 1] : undefined;
+
+  const { getAccountStatusesByIds } = await import('../../users/services/index.js');
+  const statuses = await getAccountStatusesByIds(page.map((row) => row.userId));
+
+  const items: AdminFacilitySummary[] = page
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      type: row.type,
+      address: row.address,
+      hasLocation: row.latitude !== null && row.longitude !== null,
+      capabilities: row.capabilities,
+      createdAt: row.createdAt,
+      deactivated: (statuses.get(row.userId)?.deactivatedAt ?? null) !== null,
+    }))
+    .filter((item) => query.active === undefined || item.deactivated !== query.active);
+
+  return { items, nextCursor: last ? encodeFacilityCursor(last) : null };
 }

@@ -199,6 +199,31 @@ export const createFacilitySchema = z.object({
 
 export const addCapabilitySchema = facilityCapabilitySchema;
 
+// `z.coerce.boolean()` runs the JS `Boolean()` constructor, so the string
+// "false" — truthy, being non-empty — coerces to `true`. A query boolean
+// has to be parsed from the literal text instead.
+const queryBooleanSchema = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+/**
+ * GET /admin/facilities — the admin-only facility directory (issue #524).
+ * `q` matches the name, case-insensitively; keyset pagination like the other
+ * admin lists (`listAdminUsersQuerySchema` in users/validation.ts).
+ */
+export const listAdminFacilitiesQuerySchema = z
+  .object({
+    type: z.enum(['lab', 'pharmacy']).optional(),
+    capabilityType: z.enum(['lab_test', 'medication_dispense']).optional(),
+    detail: z.string().min(1).max(200).optional(),
+    q: z.string().min(1).max(200).optional(),
+    hasLocation: queryBooleanSchema.optional(),
+    active: queryBooleanSchema.optional(),
+    cursor: z.string().min(1).max(512).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+  })
+  .strict();
+
+export type ListAdminFacilitiesQuery = z.infer<typeof listAdminFacilitiesQuerySchema>;
+
 /** Issue #372: `?dryRun=true` validates a bulk CSV import without writing. */
 export const bulkImportQuerySchema = z
   .object({
