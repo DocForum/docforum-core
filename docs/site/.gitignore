@@ -1,6 +1,7 @@
 node_modules/
 .vitepress/cache/
 .vitepress/dist/
+.vitepress/edit-links.json
 
 # Synced at build time from each repo's own files — never committed, see
 # scripts/sync-docs.mjs. Committing these would create exactly the doc-

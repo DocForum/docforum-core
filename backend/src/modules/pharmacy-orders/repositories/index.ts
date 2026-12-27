@@ -243,7 +243,17 @@ export async function setProofAttachmentIfEmpty(
 }
 
 /** All fulfillment records assigned to a facility — the facility's own queue
- * (issue #15). `status` filter is optional; omitting it returns all records. */
+ * (issue #15). `status` filter is optional; omitting it returns all records.
+ *
+ * Issue #525: `labOrder.urgency` is pulled in through the relation already
+ * on this model, in the same query (a JOIN, not a per-row lookup) — the
+ * caller (services/index.ts' `listFacilityQueue`) reads it to surface
+ * urgent lab orders first. Prescriptions have no lab order, so `labOrder`
+ * is null for them. The Prisma `orderBy` below is left as a stable base
+ * order (createdAt, id); the urgent-first ordering is applied in the
+ * service, not here, because expressing "urgent, else null, sort as
+ * routine" needs a priority this relation's own field can't give a plain
+ * `orderBy` directly. */
 export function listFulfillmentRecordsForFacility(
   facilityId: string,
   filters: { status?: FulfillmentStatus } = {},
@@ -256,8 +266,9 @@ export function listFulfillmentRecordsForFacility(
     include: {
       items: { orderBy: { createdAt: 'asc' } },
       facility: { select: { id: true, name: true } },
+      labOrder: { select: { urgency: true } },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
 }
 
