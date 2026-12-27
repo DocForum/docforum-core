@@ -516,6 +516,58 @@ export async function listFacilityPaymentLedger(userId: string, filters: Payment
   };
 }
 
+/** GET /payments/facility/ledger/summary (issue #528): per-UTC-month,
+ * per-asset totals grouped by status, in smallest units and as an exact
+ * decimal string. Facility-scoped like the ledger. */
+export async function summarizeFacilityPaymentLedger(
+  userId: string,
+  filters: { from: Date; to: Date },
+) {
+  const facilityId = await getOwnFacilityProfileId(userId);
+  const rows = await paymentsRepo.summarizeFacilityPaymentsByMonth(facilityId, filters.from, filters.to);
+  const statuses = ['escrowed', 'released', 'refunded'] as const;
+
+  const months = new Map<string, Map<string, Map<string, bigint>>>();
+  for (const row of rows) {
+    if (!(statuses as readonly string[]).includes(row.status)) continue;
+    const assets = months.get(row.month) ?? new Map<string, Map<string, bigint>>();
+    const byStatus = assets.get(row.assetCode) ?? new Map<string, bigint>();
+    byStatus.set(row.status, BigInt(row.total));
+    assets.set(row.assetCode, byStatus);
+    months.set(row.month, assets);
+  }
+
+  return {
+    from: filters.from.toISOString(),
+    to: filters.to.toISOString(),
+    months: [...months.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, assets]) => ({
+        month,
+        assets: [...assets.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([assetCode, byStatus]) => {
+            const decimals = config.payments.assets.find((asset) => asset.code === assetCode)?.decimals;
+            const total = (status: (typeof statuses)[number]) => {
+              const smallest = (byStatus.get(status) ?? 0n).toString();
+              return {
+                smallestUnit: smallest,
+                // An asset no longer in the allowlist has no known scale, so
+                // the decimal is null rather than guessed.
+                decimal: decimals === undefined ? null : formatSmallestUnit(BigInt(smallest), decimals),
+              };
+            };
+            return {
+              asset: serializeAsset(assetCode),
+              escrowed: total('escrowed'),
+              released: total('released'),
+              refunded: total('refunded'),
+            };
+          }),
+      })),
+  };
+}
+
 /** GET /payments/facility/ledger.csv (issue #329). Resolves the caller's
  * facility BEFORE returning, so a non-facility caller gets its 403 while
  * the response is still a normal JSON error, then hands back a lazy chunk

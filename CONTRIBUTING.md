@@ -26,6 +26,12 @@ all, and `npm run test:integration` spins up its own throwaway Postgres
 via the `embedded-postgres` devDependency (a prebuilt binary — no Docker,
 no manual setup). `npm run test:all` runs both.
 
+To reset the local database to a clean, seeded state, run `npm run db:reset`
+in `backend/` with `DEMO_SEED_PASSWORD` set (12+ characters). It accepts only
+the hosts `localhost`, `127.0.0.1` and the Compose `postgres` service, never
+runs when `NODE_ENV=production`, and prints the synthetic demo logins at the
+end.
+
 ## 2. Find something to work on
 
 Open issues are scoped, real, and tagged with a complexity/point value

@@ -132,8 +132,23 @@ export async function stream(req: Request, res: Response) {
     else res.write(frame);
   };
 
+  let unsubscribe = () => {};
+  let heartbeat: NodeJS.Timeout | undefined = undefined;
+  let expiry: NodeJS.Timeout | undefined = undefined;
+  const cleanup = () => {
+    if (heartbeat) clearInterval(heartbeat);
+    if (expiry) clearTimeout(expiry);
+    unsubscribe();
+  };
+  // Issue #545: the hub can end this stream during shutdown after writing a
+  // final reconnect frame. `finish` also clears the stream's timers.
+  const finish = () => {
+    cleanup();
+    if (!res.writableEnded) res.end();
+  };
+
   // Registering first means a 429 is returned before any stream headers go out.
-  const unsubscribe = notificationHub.subscribe(userId, { write: writeFrame });
+  unsubscribe = notificationHub.subscribe(userId, { write: writeFrame, end: finish });
 
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream');
@@ -146,21 +161,19 @@ export async function stream(req: Request, res: Response) {
   res.flushHeaders();
   res.write(`retry: ${RETRY_MS}\n\n`);
 
-  const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), streamTimings.heartbeatMs);
-  const expiry =
+  heartbeat = setInterval(() => res.write(': heartbeat\n\n'), streamTimings.heartbeatMs);
+  expiry =
     exp === undefined
       ? undefined
       : setTimeout(() => {
           res.write(tokenExpiredFrame());
-          res.end();
+          finish();
         }, Math.max(0, exp * 1000 - Date.now()));
 
   let closed = false;
   req.on('close', () => {
     closed = true;
-    clearInterval(heartbeat);
-    if (expiry) clearTimeout(expiry);
-    unsubscribe();
+    cleanup();
   });
 
   const replayedIds = new Set<string>();

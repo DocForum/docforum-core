@@ -7,6 +7,7 @@ import { validateSep10Config, validateWalletLinkConfig, verifyPaymentsNetwork } 
 import { prisma } from './db/prisma-client';
 import { beginShutdown } from './health/shutdown';
 import { startBackgroundJobs } from './jobs/background-jobs';
+import { closeAllNotificationStreams } from './modules/notifications/services';
 
 const app = createApp();
 
@@ -51,6 +52,8 @@ async function shutdown(signal: string) {
   beginShutdown();
   // eslint-disable-next-line no-console
    logger.info(`[shutdown] ${signal} received; draining HTTP requests`);
+  // Issue #545: tell open SSE clients to reconnect before closing the server.
+  closeAllNotificationStreams();
   // Stop every background job before the HTTP listener closes and Prisma
   // disconnects, so no job can claim work against a disconnecting client.
   await stopBackgroundJobs();

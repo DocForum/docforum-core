@@ -103,7 +103,15 @@ async function seed() {
 
   // The seed identity is synthetic and must never receive funds. The account
   // is retained as an explicitly non-spendable display fixture only.
-  console.log(`Seeded synthetic DocForum data (admin ${admin.email}; patient ${patient.email}).`);
+  // Issue #544: list every synthetic demo login so `npm run db:reset` ends
+  // by showing what can be used to sign in locally.
+  const demoLogins = [
+    `${admin.email} (admin)`,
+    `${patient.email} (patient)`,
+    `${facilityUser.email} (facility)`,
+    ...doctors.map((entry) => `${entry.email} (doctor)`),
+  ];
+  console.log(`Seeded synthetic DocForum data. Demo logins (password: DEMO_SEED_PASSWORD):\n  ${demoLogins.join('\n  ')}`);
 }
 
 void seed()
