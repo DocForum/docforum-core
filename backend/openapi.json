@@ -2341,7 +2341,7 @@
         "tags": [
           "doctors"
         ],
-        "summary": "Rotate the caller\u2019s calendar feed URL",
+        "summary": "Rotate the caller’s calendar feed URL",
         "security": [
           {
             "bearerAuth": []
@@ -2376,7 +2376,7 @@
         "tags": [
           "doctors"
         ],
-        "summary": "Revoke the caller\u2019s calendar feed URL",
+        "summary": "Revoke the caller’s calendar feed URL",
         "security": [
           {
             "bearerAuth": []
