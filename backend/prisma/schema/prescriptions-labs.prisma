@@ -88,6 +88,7 @@ model LabOrder {
   supersedesLabOrderId String?
   createdAt            DateTime    @default(now())
   expiresAt            DateTime?
+  expiryReminderSentAt DateTime?
 
   consultation    Consultation        @relation(fields: [consultationId], references: [id])
   patientProfile  PatientProfile      @relation(fields: [patientProfileId], references: [id])

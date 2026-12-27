@@ -18,11 +18,10 @@ import { prisma } from '../../../db/prisma-client';
 import { HttpError } from '../../../http-error';
 import { getObjectStorage } from '../../../utils/object-storage';
 import { getFileScanner } from '../../../utils/file-scanner';
+import { publish } from '../../../events';
 import * as auditService from '../../audit/services';
 import * as doctorsService from '../../doctors/services';
-import { logger } from '../../../logger';
 import * as facilitiesService from '../../facilities/services';
-import * as notificationsService from '../../notifications/services';
 import * as patientsService from '../../patients/services';
 import * as ordersRepo from '../repositories';
 
@@ -148,27 +147,11 @@ export async function attachLabResult(
           labOrderId: order.id, facilityProfileId, contentType, byteSize: body.length, abnormality,
         },
       });
+      // Issue #445: notify the patient and the ordering doctor through the
+      // outbox so a crash after commit cannot lose the notifications.
+      await publish(tx, 'lab.result.attached', { labResultId: result.id, labOrderId: order.id });
       return result;
     });
-
-    // Best-effort in-app alert to the ordering doctor. The durable guarantee
-    // is the acknowledgement row (which the doctor's unacknowledged list and
-    // the admin escalation queue read); a failed notification must not fail
-    // an attached result.
-    if (acknowledgement) {
-      void ordersRepo
-        .findDoctorUserId(order.orderingDoctorId)
-        .then((userId) =>
-          userId
-            ? notificationsService.notify(userId, 'lab_result_abnormal', {
-                labResultId: created.id,
-                labOrderId: created.labOrderId,
-                severity: acknowledgement.severity,
-              })
-            : undefined,
-        )
-        .catch(() => logger.error('[orders] abnormal-result notification failed'));
-    }
 
     return {
       id: created.id, labOrderId: created.labOrderId, fulfillingFacilityId: created.fulfillingFacilityId,
@@ -186,8 +169,32 @@ export async function attachLabResult(
     if (isUniqueViolation(error)) {
       throw new HttpError('LAB_RESULT_ALREADY_ATTACHED', 'A result has already been attached to this lab order.');
     }
-    throw error;
+    	throw error;
   }
+}
+
+/** Recipients and severity for the `lab.result.attached` outbox handler
+ * (issue #445). Ids and the abnormality code only, never clinical detail. */
+export async function getLabResultNotificationTargets(labResultId: string): Promise<{
+  labResultId: string;
+  labOrderId: string;
+  abnormality: LabResultAbnormality;
+  patientUserId: string | null;
+  doctorUserId: string | null;
+} | null> {
+  const result = await ordersRepo.findLabResultNotificationContext(labResultId);
+  if (!result) return null;
+  const [patientUserId, doctorUserId] = await Promise.all([
+    patientsService.getPatientUserIdByProfileId(result.labOrder.patientProfileId),
+    ordersRepo.findDoctorUserId(result.labOrder.orderingDoctorId),
+  ]);
+  return {
+    labResultId: result.id,
+    labOrderId: result.labOrderId,
+    abnormality: result.abnormality,
+    patientUserId,
+    doctorUserId,
+  };
 }
 
 /** True when `userId` is one of the parties PRD §7 allows to see this

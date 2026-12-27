@@ -66,6 +66,7 @@ describe('issue #10: issuing prescriptions and lab orders from a consultation', 
   let otherDoctorToken: string;
   let unverifiedEmailDoctorToken: string;
   let patientToken: string;
+  let patientUserId: string;
   let patientProfileId: string;
   let facilityToken: string;
   let adminToken: string;
@@ -145,6 +146,7 @@ describe('issue #10: issuing prescriptions and lab orders from a consultation', 
     otherDoctorToken = other.token;
     unverifiedEmailDoctorToken = unverifiedEmail.token;
     patientToken = patient.token;
+    patientUserId = patient.userId;
 
     // Admin verification of the doctor profiles is its own flow (Phase 1);
     // set it directly so every doctor here is a verified one.
@@ -523,6 +525,87 @@ describe('issue #10: issuing prescriptions and lab orders from a consultation', 
       expect(res.status, JSON.stringify(res.body)).toBe(422);
       expect(res.body.code).toBe('PRICE_ON_REQUEST');
       expect(await orderCounts()).toEqual(counts);
+    });
+  });
+
+  describe('issue #444: patient is notified when an order is issued', () => {
+    async function dispatchAllPending() {
+      const jobs = await import('../../src/jobs/outbox-events.js');
+      const { registerDomainEventHandlers } = await import('../../src/events/handlers.js');
+      const unregister = registerDomainEventHandlers();
+      try {
+        for (let i = 0; i < 10; i += 1) {
+          const result = await jobs.dispatchOutboxOnce(100);
+          if (result.claimed === 0) break;
+        }
+      } finally {
+        unregister();
+      }
+    }
+
+    it('sends one order_ready notification per issued prescription and lab order', async () => {
+      const prescription = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send(prescriptionBody());
+      expect(prescription.status, JSON.stringify(prescription.body)).toBe(201);
+      const labOrder = await request(app)
+        .post(labOrderUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send(labOrderBody());
+      expect(labOrder.status, JSON.stringify(labOrder.body)).toBe(201);
+
+      await dispatchAllPending();
+
+      const notifications = await prisma.notification.findMany({
+        where: { userId: patientUserId, type: 'order_ready' },
+      });
+      for (const [orderId, orderType] of [
+        [prescription.body.id as string, 'prescription'],
+        [labOrder.body.id as string, 'lab_order'],
+      ] as const) {
+        const matches = notifications.filter((n) => (n.payload as { orderId?: string }).orderId === orderId);
+        expect(matches, `notifications for ${orderType} ${orderId}`).toHaveLength(1);
+        expect(matches[0]!.payload).toEqual({ orderId, orderType });
+        expect(matches[0]!.sourceEventId).not.toBeNull();
+      }
+    });
+
+    it('notifies the patient again for a correction', async () => {
+      const original = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send(prescriptionBody());
+      expect(original.status, JSON.stringify(original.body)).toBe(201);
+      await dispatchAllPending();
+
+      const correction = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send({ ...prescriptionBody(), supersedesPrescriptionId: original.body.id, items: [{ ...ITEM, dosage: '250 mg' }] });
+      expect(correction.status, JSON.stringify(correction.body)).toBe(201);
+      await dispatchAllPending();
+
+      const notifications = await prisma.notification.findMany({
+        where: { userId: patientUserId, type: 'order_ready' },
+      });
+      const matches = notifications.filter((n) => (n.payload as { orderId?: string }).orderId === correction.body.id);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]!.payload).toEqual({ orderId: correction.body.id, orderType: 'prescription' });
+    });
+
+    it('sends no notification when issuance fails validation', async () => {
+      const eventsBefore = await prisma.outboxEvent.count({ where: { type: 'order.issued' } });
+      const notificationsBefore = await prisma.notification.count({ where: { type: 'order_ready' } });
+
+      const res = await request(app)
+        .post(prescriptionUrl(closedConsultationId))
+        .set('Authorization', `Bearer ${treatingDoctorToken}`)
+        .send({ ...prescriptionBody(), items: [] });
+      expect(res.status).toBe(400);
+
+      expect(await prisma.outboxEvent.count({ where: { type: 'order.issued' } })).toBe(eventsBefore);
+      expect(await prisma.notification.count({ where: { type: 'order_ready' } })).toBe(notificationsBefore);
     });
   });
 });

@@ -41,10 +41,15 @@ export function resolveLocale(preferred?: string | null, acceptLanguage?: string
   return candidates[0]?.locale ?? 'en';
 }
 
-export function formatMessage(locale: Locale, key: string, values: Record<string, unknown> = {}): string {
+export function formatMessage(
+  locale: Locale,
+  key: string,
+  values: Record<string, unknown> = {},
+  options: { ignoreTag?: boolean } = {},
+): string {
   const message = catalogs[locale][key] ?? catalogs.en[key];
   if (!message) return key;
-  return String(new IntlMessageFormat(message, locale).format(values));
+  return String(new IntlMessageFormat(message, locale, undefined, options).format(values));
 }
 
 /** The message for an error response. English is the source language, so an
@@ -56,4 +61,12 @@ export function localizedErrorMessage(locale: Locale, code: string | undefined, 
   if (!code || locale === 'en') return fallback;
   const key = `errors.${code}`;
   return catalogs[locale][key] ? formatMessage(locale, key) : fallback;
+}
+
+/** The language `localizedErrorMessage` actually answers `code` in: a code
+ * with no catalogue entry, or none in the requested locale, falls back to
+ * English, so a caller can label the response with the truth, not the ask. */
+export function errorMessageLocale(locale: Locale, code: string | undefined): Locale {
+  const key = code ? `errors.${code}` : undefined;
+  return key && catalogs[locale][key] ? locale : 'en';
 }

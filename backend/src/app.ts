@@ -36,8 +36,14 @@ export function createApp() {
   // Provider adapters receive recipients through auth's exported service;
   // they never cross the module boundary into the User repository.
   if (!notificationAdaptersRegistered) {
-    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => (await authService.getNotificationRecipient(id))?.email ?? null));
-    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => (await authService.getNotificationRecipient(id))?.phone ?? null));
+    notificationsService.registerChannelAdapter(createPostmarkAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient ? { email: recipient.email, locale: recipient.locale } : null;
+    }));
+    notificationsService.registerChannelAdapter(createTwilioAdapter(async (id) => {
+      const recipient = await authService.getNotificationRecipient(id);
+      return recipient?.phone ? { phone: recipient.phone, locale: recipient.locale } : null;
+    }));
     notificationAdaptersRegistered = true;
   }
 
@@ -105,7 +111,7 @@ export function createApp() {
   });
   // Keep the original liveness path for existing monitors and clients.
   app.get('/health', (_req, res) => res.status(200).json({ status: 'ok' }));
-  if (config.notifications.openapi.expose) {
+  if (config.openapi.expose) {
     // Load the static contract once at startup. Keeping filesystem access out
     // of the request handler avoids turning this public route into an
     // unbounded per-request file read.

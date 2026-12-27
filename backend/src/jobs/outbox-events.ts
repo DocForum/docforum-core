@@ -109,7 +109,7 @@ export async function dispatchOutboxOnce(batchSize = BATCH_SIZE) {
 	return { claimed: events.length, processed, failed };
 }
 
-export function startOutboxEventJobs(): void {
+export function startOutboxEventJobs(): () => void {
 	registerDomainEventHandlers();
 	const tick = () => {
 		void dispatchOutboxOnce().catch(() => {
@@ -122,4 +122,5 @@ export function startOutboxEventJobs(): void {
 	// Run one dispatch tick at startup, like the other sweeps, so a backlog
 	// left over from a restart doesn't wait a full interval to drain.
 	tick();
+	return () => clearInterval(timer);
 }

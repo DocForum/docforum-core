@@ -27,6 +27,7 @@ const pg = new EmbeddedPostgres({
   password: 'docforum',
   port: PORT,
   persistent: false,
+  initdbFlags: ['--encoding=UTF8'],
 });
 const databaseUrl = `postgresql://docforum:docforum@localhost:${PORT}/docforum_test`;
 
@@ -106,11 +107,15 @@ describe('account deletion with clinical-record retention', () => {
     await pg.initialise();
     await pg.start();
     await pg.createDatabase('docforum_test');
-    execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
-      cwd: BACKEND_ROOT,
-      env: { ...process.env, DATABASE_URL: databaseUrl },
-      stdio: 'pipe',
-    });
+    execFileSync(
+      process.execPath,
+      [path.join(BACKEND_ROOT, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'],
+      {
+        cwd: BACKEND_ROOT,
+        env: { ...process.env, DATABASE_URL: databaseUrl },
+        stdio: 'pipe',
+      },
+    );
 
     process.env.DATABASE_URL = databaseUrl;
     process.env.ACCOUNT_PURGE_GRACE_HOURS = '24';
@@ -390,7 +395,7 @@ describe('account deletion with clinical-record retention', () => {
 
   it('deletes exports at anonymisation, and holds a tombstone for referrals and access logs too', async () => {
     expect(patients.listRetentionHolds().map((hold) => hold.name)).toEqual(
-      expect.arrayContaining(['appointments', 'payments', 'orders', 'referrals', 'access_logs']),
+      expect.arrayContaining(['appointments', 'intake', 'payments', 'orders', 'referrals', 'access_logs']),
     );
     // Alice's lab order alone is enough for the orders hold.
     const ordersHold = patients.listRetentionHolds().find((hold) => hold.name === 'orders')!;
@@ -434,6 +439,39 @@ describe('account deletion with clinical-record retention', () => {
     await prisma.accessLog.delete({ where: { id: accessLog.id } });
     expect((await patients.purgeDeletedPatientAccounts(later)).purged).toBe(1);
     expect(await prisma.user.findUnique({ where: { id: frank.userId } })).toBeNull();
+  });
+
+  it('never purges a deleted patient who has only intake forms, and keeps their intake rows intact (issue #502)', async () => {
+    const grace = await signupPatient('grace');
+    const submitted = await request(app)
+      .post('/intake')
+      .set('Authorization', `Bearer ${grace.token}`)
+      .send({
+        symptoms: [{ symptom: 'headache', duration: '2 days', severity: 'moderate' }],
+        freeTextNotes: 'Persistent frontal headache',
+      });
+    expect(submitted.status).toBe(201);
+    const intakeBefore = await prisma.intakeForm.findMany({ where: { patientProfileId: grace.profileId } });
+    expect(intakeBefore).toHaveLength(1);
+
+    expect((await deleteAccount(grace, { password: PASSWORD })).status).toBe(204);
+
+    // Move past the grace period and run the purge: the intake hold keeps the tombstone.
+    const later = new Date(Date.now() + 25 * 60 * 60 * 1000);
+    expect((await patients.purgeDeletedPatientAccounts(later)).purged).toBe(0);
+    expect(await prisma.patientProfile.findUnique({ where: { id: grace.profileId } })).not.toBeNull();
+    expect(await prisma.user.findUnique({ where: { id: grace.userId } })).not.toBeNull();
+    expect(await prisma.intakeForm.findMany({ where: { patientProfileId: grace.profileId } })).toEqual(intakeBefore);
+
+    // RESTRICT backstop: even a direct delete of the profile is refused by Postgres.
+    const directDeleteOutcome = await prisma.patientProfile
+      .delete({ where: { id: grace.profileId } })
+      .then(
+        () => 'deleted',
+        (err) => (patients.isForeignKeyRefusal(err) ? 'refused' : `other: ${String(err)}`),
+      );
+    expect(directDeleteOutcome).toBe('refused');
+    expect(await prisma.intakeForm.findMany({ where: { patientProfileId: grace.profileId } })).toEqual(intakeBefore);
   });
 
   it('leaves unrelated patients completely unchanged', async () => {

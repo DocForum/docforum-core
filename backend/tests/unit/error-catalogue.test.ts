@@ -11,7 +11,7 @@ import { errorHandler } from '../../src/middleware/error-handler';
 function run(err: unknown) {
   const log = { warn: vi.fn(), error: vi.fn() };
   const req = { headers: {}, log } as unknown as Request;
-  const res = { status: vi.fn(), json: vi.fn(), headersSent: false };
+  const res = { status: vi.fn(), json: vi.fn(), setHeader: vi.fn(), vary: vi.fn(), headersSent: false };
   res.status.mockReturnValue(res);
   errorHandler(err, req, res as unknown as Response, vi.fn());
   return { status: res.status.mock.calls[0]?.[0], body: res.json.mock.calls[0]?.[0], log };

@@ -1,0 +1,3 @@
+Phase 9: every background job starts once and stops on shutdown
+([issue #452](https://github.com/DocForum/docforum-core/issues/452)).
+Job wiring moved into `backend/src/jobs/background-jobs.ts` (`startBackgroundJobs()` returns one `stopAll()`); `server.ts` calls it once and awaits `stopAll()` before closing the HTTP listener and disconnecting Prisma. `startOutboxEventJobs` now returns its stop function. Fixed the duplicate starts of six jobs and the two jobs (outbox dispatcher, lab-result escalation) whose stop functions were previously discarded. Unit test covers the wiring; `backend/src/jobs/README.md` note removed.

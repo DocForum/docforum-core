@@ -71,7 +71,9 @@ export type AuditEntityType =
   // Issue #328: facility payout-wallet changes (`wallet_link.linked|changed`).
   | 'WalletLink'
   // Issue #131: admin create/update/delete of a closure period.
-  | 'ClosurePeriod';
+  | 'ClosurePeriod'
+  // Issue #447: admin requeueing a dead-lettered outbox event.
+  | 'OutboxEvent';
 
 export type AuditMetadataValue = string | number | boolean | null;
 export type AuditMetadata = Record<string, AuditMetadataValue>;

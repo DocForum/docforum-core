@@ -53,7 +53,7 @@ The `resolveLocale` function in `src/i18n/index.ts` implements this logic.
 
 The following CI checks run on every PR:
 
-- `npm run i18n:check` — validates message key naming and catalogue consistency
+- `npm run i18n:check` — fails when a locale's keys differ from `en.json`, a message is not valid ICU syntax, a translation's placeholders (`{link}`, `{minutes, plural, ...}`) differ from English, or an `errors.<CODE>` key names a code missing from `src/error-catalogue.ts`
 - `npm run notifications:check` — validates notification template structure
 
 ## Adding a new translated message (worked example)

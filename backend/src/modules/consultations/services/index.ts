@@ -207,11 +207,11 @@ export async function createConsultation(actor: auditService.AuditActor, input: 
   };
 }
 
-function encodeConsultationCursor(consultation: { createdAt: Date; id: string }): string {
+export function encodeConsultationCursor(consultation: { createdAt: Date; id: string }): string {
   return Buffer.from(`${consultation.createdAt.toISOString()}|${consultation.id}`, 'utf8').toString('base64url');
 }
 
-function decodeConsultationCursor(cursor: string): { createdAt: Date; id: string } {
+export function decodeConsultationCursor(cursor: string): { createdAt: Date; id: string } {
   const raw = Buffer.from(cursor, 'base64url').toString('utf8');
   const separator = raw.indexOf('|');
   const createdAt = new Date(raw.slice(0, separator));

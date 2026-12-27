@@ -141,4 +141,25 @@ describe('body-parser errors (issue #333)', () => {
     expect(res.headers['x-request-id']).toBe('client-supplied-id-001');
     expect(res.body.requestId).toBe('client-supplied-id-001');
   });
+
+  // Issue #467: the response names the language it answered in and varies on
+  // the header that chose it, without dropping the Origin CORS set.
+  it('sets Content-Language and appends Accept-Language to Vary', async () => {
+    const res = await request(app)
+      .post('/auth/login')
+      .set('Origin', 'http://localhost:3000')
+      .set('Accept-Language', 'fr')
+      .set('Content-Type', 'application/json')
+      .send('{"email":"a@b.c"'); // malformed JSON → INVALID_JSON
+
+    expect(res.status).toBe(400);
+    // INVALID_JSON has a French entry, so the body is French and the header
+    // names the language actually answered in (fr), not merely the one asked
+    // for. The English fallback for a code with no translation is covered in
+    // error-handler-prisma.test.ts.
+    expect(res.headers['content-language']).toBe('fr');
+    expect(String(res.headers.vary)).toContain('Origin');
+    expect(String(res.headers.vary)).toContain('Accept-Language');
+    expectWarnOnlyWithoutBody();
+  });
 });

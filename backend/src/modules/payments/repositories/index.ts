@@ -327,6 +327,31 @@ export function findStaleFundingClaims(olderThan: Date, take: number): Promise<P
   });
 }
 
+/** Single aggregate for the admin overview (issue #504): count and oldest
+ * `fundingStartedAt` of intents stuck in `funding` past the stale threshold.
+ * Uses `@@index([status, fundingStartedAt])` and loads no rows. */
+export async function aggregateStuckFundingIntents(olderThan: Date) {
+  const result = await prisma.paymentIntent.aggregate({
+    where: { status: 'funding', fundingStartedAt: { lt: olderThan } },
+    _count: { _all: true },
+    _min: { fundingStartedAt: true },
+  });
+  return { count: result._count._all, oldestStartedAt: result._min.fundingStartedAt };
+}
+
+/** Single aggregate for the admin overview (issue #504): count and oldest
+ * `preparedExpiresAt` of intents still in `awaiting_signature` past their
+ * prepared window. Uses `@@index([status, preparedExpiresAt])` and loads no
+ * rows. */
+export async function aggregateExpiredPreparedIntents(now: Date) {
+  const result = await prisma.paymentIntent.aggregate({
+    where: { status: 'awaiting_signature', preparedExpiresAt: { lte: now } },
+    _count: { _all: true },
+    _min: { preparedExpiresAt: true },
+  });
+  return { count: result._count._all, oldestExpiresAt: result._min.preparedExpiresAt };
+}
+
 /** `created -> awaiting_signature` (issue #80). Conditional, so two
  * concurrent prepare requests can never both produce a live transaction. */
 export async function markAwaitingSignature(

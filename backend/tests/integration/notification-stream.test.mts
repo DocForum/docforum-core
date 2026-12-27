@@ -45,11 +45,13 @@ describe('GET /notifications/stream', () => {
     return jwt.sign({ sub: userId, role: 'patient' }, 'test-access-secret', { expiresIn: expiresInSeconds });
   }
 
-  function connect(authToken?: string): Promise<OpenStream> {
+  function connect(authToken?: string, lastEventId?: string): Promise<OpenStream> {
     return new Promise((resolve, reject) => {
-      const req = http.get(`${baseUrl}/notifications/stream`, {
-        headers: authToken ? { Authorization: `Bearer ${authToken}`, Accept: 'text/event-stream' } : {},
-      });
+      const headers: http.OutgoingHttpHeaders = authToken
+        ? { Authorization: `Bearer ${authToken}`, Accept: 'text/event-stream' }
+        : {};
+      if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+      const req = http.get(`${baseUrl}/notifications/stream`, { headers });
       open.add(req);
       req.on('error', (error) => {
         // A destroyed request reports ECONNRESET/"socket hang up"; only a
@@ -265,6 +267,73 @@ describe('GET /notifications/stream', () => {
     res.close();
     await waitForCount(users.alice.id, 0);
     expect(stream.notificationHub.publish(users.alice.id, { data: 'after-close' })).toBe(0);
+  });
+
+  /** Issue #448: create one persisted notification row with an explicit time. */
+  function seedNotification(userId: string, createdAt: Date) {
+    return prisma.notification.create({
+      data: { userId, type: 'booking_confirmed', payload: {}, createdAt },
+    });
+  }
+
+  it('replays missed notifications after Last-Event-ID, oldest first (issue #448)', async () => {
+    await prisma.notification.deleteMany({ where: { userId: { in: [users.alice.id, users.bob.id] } } });
+    const t0 = new Date(Date.now() - 60_000);
+    const anchor = await seedNotification(users.alice.id, t0);
+    const second = await seedNotification(users.alice.id, new Date(t0.getTime() + 1_000));
+    const third = await seedNotification(users.alice.id, new Date(t0.getTime() + 2_000));
+    await seedNotification(users.bob.id, new Date(t0.getTime() - 5_000));
+
+    const res = await connect(users.alice.token, anchor.id);
+    expect(res.status).toBe(200);
+    const body = await res.waitFor((b) => b.includes(`id: ${third.id}\n`));
+    const secondIndex = body.indexOf(`id: ${second.id}\n`);
+    const thirdIndex = body.indexOf(`id: ${third.id}\n`);
+    expect(secondIndex).toBeGreaterThan(-1);
+    expect(secondIndex).toBeLessThan(thirdIndex);
+    expect(body).toContain(`event: notification\ndata: {"id":"${second.id}","type":"booking_confirmed"}\n`);
+    expect(body).not.toContain(`id: ${anchor.id}\n`);
+    res.close();
+    await waitForCount(users.alice.id, 0);
+  });
+
+  it('sends one resync event instead of more than the replay cap (issue #448)', async () => {
+    await prisma.notification.deleteMany({ where: { userId: users.alice.id } });
+    const t0 = new Date(Date.now() - 120_000);
+    const anchor = await seedNotification(users.alice.id, t0);
+    await prisma.notification.createMany({
+      data: Array.from({ length: stream.SSE_REPLAY_LIMIT + 1 }, (_, index) => ({
+        userId: users.alice.id,
+        type: 'booking_confirmed',
+        payload: {},
+        createdAt: new Date(t0.getTime() + (index + 1) * 1_000),
+      })),
+    });
+
+    const res = await connect(users.alice.token, anchor.id);
+    const body = await res.waitFor((b) => b.includes('event: resync'));
+    expect(body).toContain('event: resync\ndata: {"reason":"replay-limit-exceeded"}\n');
+    expect(body).not.toContain('event: notification');
+    res.close();
+    await waitForCount(users.alice.id, 0);
+  });
+
+  it('ignores an unknown or foreign Last-Event-ID without an error (issue #448)', async () => {
+    await prisma.notification.deleteMany({ where: { userId: { in: [users.alice.id, users.bob.id] } } });
+    const t0 = new Date(Date.now() - 30_000);
+    const bobAnchor = await seedNotification(users.bob.id, t0);
+    const aliceNewer = await seedNotification(users.alice.id, new Date(t0.getTime() + 1_000));
+
+    for (const lastEventId of [bobAnchor.id, '00000000-0000-4000-8000-000000000999']) {
+      const res = await connect(users.alice.token, lastEventId);
+      expect(res.status).toBe(200);
+      await res.waitFor((b) => b.startsWith('retry: 5000\n\n'));
+      await waitForCount(users.alice.id, 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(res.text()).not.toContain(aliceNewer.id);
+      res.close();
+      await waitForCount(users.alice.id, 0);
+    }
   });
 
   it('SSE stream has no Content-Encoding header (never compressed)', async () => {

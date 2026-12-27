@@ -3,13 +3,16 @@
 // the overview shows, so adding a queue is one line here. Lives outside
 // modules/ because it is wiring, not business logic.
 //
-// Not yet contributed: payments stuck in intermediate states, failed jobs.
-// Each needs a count-and-age service in its own module before it can be
-// listed here.
+// Not yet contributed: failed jobs. Each needs a count-and-age service in its
+// own module before it can be listed here.
 import { getOutboxBacklogStats } from './events';
 import { doctorVerificationQueueCounts } from './modules/doctors/services';
 import { openDisputeCounts } from './modules/orders/services';
 import { stalePendingReferralCounts } from './modules/referrals/services';
+import {
+  expiredPreparedQueueCounts,
+  stuckFundingQueueCounts,
+} from './modules/payments/services';
 import {
   createOverviewCache,
   runOverviewSections,
@@ -41,6 +44,18 @@ const SECTIONS: AdminOverviewSectionDefinition[] = [
     label: 'Open order disputes',
     drillDownPath: '/admin/disputes',
     run: openDisputeCounts,
+  },
+  {
+    key: 'payments-stuck-funding',
+    label: 'Payment intents stuck in funding',
+    drillDownPath: '/payments/intents?status=funding',
+    run: () => stuckFundingQueueCounts(),
+  },
+  {
+    key: 'payments-stuck-awaiting-signature',
+    label: 'Payment intents past signature window',
+    drillDownPath: '/payments/intents?status=awaiting_signature',
+    run: () => expiredPreparedQueueCounts(),
   },
 ];
 
