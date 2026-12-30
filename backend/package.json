@@ -44,7 +44,7 @@
     "check": "node scripts/check-fast.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@docforum/escrow-sdk": "https://github.com/DocForum/docforum-escrow/releases/download/sdk-v0.2.0/docforum-escrow-sdk-0.2.0.tgz",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/sdk-node": "^0.303.0",
